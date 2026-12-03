@@ -114,7 +114,7 @@ Patient Journey in Clinic :
 
 ## Platform Highlights
 
-- **GDPR & HIPAA Compliant** — Built for healthcare data from day one. Encryption at rest, audit trails, consent management, and right-to-erasure support.
+- **Built for healthcare data** — Field-level encryption, audit trails, consent records, and patient data export and erasure. Hairscope acts as a GDPR processor and a HIPAA business associate. See the [Trust Center](/trust).
 - **Multi-Tenant Architecture** — Complete data isolation between organizations. No clinic can ever access another clinic's data.
 - **Event-Driven** — Modules communicate via domain events, enabling extensibility without tight coupling.
 - **GraphQL API** — Modern, type-safe API with real-time subscriptions for live updates.
@@ -127,9 +127,9 @@ Patient Journey in Clinic :
 
 | Standard | Coverage |
 |----------|----------|
-| GDPR | Full compliance — encryption, consent, right-to-erasure, data portability |
-| HIPAA | Audit trails, minimum necessary access, 7-year data retention |
-| Authentication | JWT-based, multi-device, no session expiry until logout |
+| GDPR | Hairscope acts as processor: data processing agreement, encryption, consent record, data export and erasure tools |
+| HIPAA | Business associate agreement for US clinics, audit trails, role-based minimum necessary access |
+| Authentication | Token-based sessions, hashed passwords, sign-in lockout after repeated failures |
 | Authorization | Role-based with granular permissions per module and action |
 | Data Isolation | Strict tenant isolation — cross-organization access is architecturally impossible |
 

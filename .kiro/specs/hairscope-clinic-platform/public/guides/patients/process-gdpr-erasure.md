@@ -1,30 +1,39 @@
 # Process GDPR Erasure
 
-> Anonymize a patient's personal identifiers in response to a verified right-to-erasure request, in compliance with GDPR obligations.
+> Permanently erase a patient's data in response to a verified right-to-erasure request, in compliance with GDPR obligations.
 
 ## Prerequisites
 
-- You have **ClinicAdmin** or **OrgAdmin** role. Regular staff members cannot perform erasure.
+- You have the **OrganizationAdmin** or **ClinicAdmin** role. Other staff cannot erase a patient.
 - You have received and verified a legitimate right-to-erasure request from the patient.
+- If the patient also asked for a copy of their data, [export it first](/guides/data-management/export-patient-data). Erasure cannot be undone.
 
 ## Steps
 
-1. Navigate to the **Patient Page** for the patient requesting erasure.
-2. Click **GDPR Erasure** (typically found in the patient settings or actions menu).
-3. Review what will be anonymized:
-   - **First Name** — replaced with a placeholder.
-   - **Last Name** — replaced with a placeholder.
-   - **Email** — replaced with a placeholder.
-   - **Phone** — replaced with a placeholder.
-   - **Date of Birth** — replaced with a placeholder.
-   - **Age** — replaced with a placeholder.
-4. Provide **explicit confirmation** to proceed (you must confirm you understand this is irreversible).
-5. The system processes the erasure and records the action in the audit log.
+1. Open the patient and go to the **Compliance** tab (the last tab).
+2. In the **Erase patient data** card at the bottom, click **Erase patient data**.
+3. Read what will be deleted and what is kept.
+4. Optionally enter a **request reference**, such as the patient's ticket number or the date of their email. Do not enter health details.
+5. Type the patient's name exactly as shown to confirm.
+6. Click **Erase**. The patient disappears from the patient list.
 
-## Important Notes
+## What is deleted
 
-- **This action is irreversible.** There is no undo mechanism. Once erasure is processed, the original personal identifiers cannot be recovered.
-- **Clinical data is preserved.** Sessions, images, AI analysis results, and reports remain intact — only personal identifiers are anonymized.
-- **Scope is per-clinic.** Erasure only affects the patient record in your clinic. If the same person has records at other clinics, those are unaffected unless separate erasure requests are submitted to each clinic.
-- **Shareable links are invalidated.** Any previously shared report links for this patient will no longer be accessible.
-- The erasure action is recorded in the audit log with the actor and timestamp for compliance documentation.
+- The patient's sessions, images, AI analysis, reports, treatment plans and prescriptions, and the stored files behind them.
+- Documents uploaded to the patient's record.
+- The patient's name, email, phone, date of birth and other identity fields, and the identity fields of linked leads.
+- Appointment notes and reasons, and the contact details copied into appointments when they were booked.
+- Names and emails in older audit log entries about the patient.
+
+## What is kept
+
+- A blank placeholder record, so that appointments and invoices still resolve. It never appears in lists or search, and nothing new can be added to it. Appointments and invoices show **Erased patient**.
+- Invoices, receipts and refunds, which the clinic must keep as financial records. Their PDFs are deleted and regenerate without the patient's name.
+- The audit trail entry that records the erasure, without any patient details.
+
+## Important notes
+
+- **This action is irreversible.** There is no undo.
+- Erasure affects the patient record in your clinic. If the same person has records at another clinic, those are not affected.
+- Links that were shared earlier no longer work. Finished data exports for the patient are removed.
+- The erasure is recorded in **Settings, Compliance, Data requests** with who did it, when, and your reference, and in the audit log.
