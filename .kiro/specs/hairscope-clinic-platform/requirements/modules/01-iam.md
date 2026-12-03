@@ -192,7 +192,7 @@ The invite flow has two distinct phases with different actors:
 
 | Category | Roles | Permissions Editable | Deletable |
 |----------|-------|---------------------|-----------|
-| System roles | `OrganizationAdmin`, `ClinicAdmin` | `OrganizationAdmin`: No. `ClinicAdmin`: Yes | No - cannot be deleted under any circumstance |
+| System roles | `OrganizationAdmin`, `ClinicAdmin` | No - neither role's permissions can be edited under any circumstance | No - cannot be deleted under any circumstance |
 | Default clinic roles | `Doctor`, `Receptionist`, `Nurse`, `Sales`, `Marketing`, `Frontdesk` | Yes | Yes - subject to last-admin guard |
 | Custom roles | Any role created by a ClinicAdmin | Yes | Yes - subject to last-admin guard |
 
@@ -201,7 +201,7 @@ The invite flow has two distinct phases with different actors:
 1. THE Platform SHALL provide the system and default clinic roles defined in `requirements.md` Section 3.2.
 2. THE Platform SHALL allow a ClinicAdmin to create custom roles with a name and a set of `(module, action)` permissions.
 3. THE Platform SHALL allow a ClinicAdmin to edit the name and permissions of any non-system role (`Doctor`, `Receptionist`, `Nurse`, `Sales`, `Marketing`, `Frontdesk`, and custom roles).
-4. THE Platform SHALL allow a ClinicAdmin to edit the permissions of the `ClinicAdmin` role, but SHALL NOT allow editing of the `OrganizationAdmin` role's permissions.
+4. THE Platform SHALL NOT allow editing of either the `OrganizationAdmin` or the `ClinicAdmin` role's permissions - both system roles' permissions are fixed.
 5. THE Platform SHALL NOT allow deletion of `OrganizationAdmin` or `ClinicAdmin` roles under any circumstance - they are system roles.
 6. THE Platform SHALL allow a ClinicAdmin to delete any non-system role, provided doing so would not leave the Clinic with no active ClinicAdmin.
 7. WHEN a role's permissions are updated, THE Platform SHALL apply the change to all Staff members holding that role within one request cycle.
@@ -212,7 +212,7 @@ The invite flow has two distinct phases with different actors:
 
 | Condition | Error Code |
 |-----------|------------|
-| Editing `OrganizationAdmin` permissions | `ROLE_NOT_EDITABLE` |
+| Editing `OrganizationAdmin` or `ClinicAdmin` permissions | `ROLE_NOT_EDITABLE` |
 | Deleting `OrganizationAdmin` or `ClinicAdmin` role | `ROLE_NOT_DELETABLE` |
 | Deleting a role that would leave the Clinic with no active ClinicAdmin | `LAST_CLINIC_ADMIN` |
 | Assigning clinical module permission to `OrganizationAdmin` role | `ORG_SCOPE_VIOLATION` |
@@ -220,6 +220,7 @@ The invite flow has two distinct phases with different actors:
 #### Correctness Properties
 
 - `OrganizationAdmin` and `ClinicAdmin` roles SHALL exist in every Clinic at all times and SHALL NOT be deletable by any operation.
+- `OrganizationAdmin` and `ClinicAdmin` roles' permissions SHALL NOT be editable by any operation - their permission sets are fixed at seed time.
 - For any Staff member S holding roles R1 and R2: `effective_permissions(S) = permissions(R1) ∪ permissions(R2)`.
 - For any Staff member S holding the `OrganizationAdmin` role, S SHALL NOT have permissions to `patients`, `appointments`, `billing`, or `catalog` modules regardless of other roles. S MAY access the `leads` module for assignment purposes.
 - For every `(module, action)` pair not granted by any role assigned to S, every request by S for that action SHALL be denied.
