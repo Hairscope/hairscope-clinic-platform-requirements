@@ -8,7 +8,7 @@ Complete step-by-step guide for integrating the Hairscope Selfie Analysis web co
 
 ### Step 1: Configure Your Clinic
 
-1. Log in to [app.hairscope.ai](https://app.hairscope.ai).
+1. Log in to [platform.hairscope.ai](https://platform.hairscope.ai).
 2. Go to the **Clinic** tab.
 3. Fill in your clinic details.
 4. **Important:** Add your website URL (e.g., `https://yourwebsite.com`) to the Allowed Domains and save.
