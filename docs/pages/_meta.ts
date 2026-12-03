@@ -2,9 +2,10 @@ export default {
   index: 'Overview',
   features: 'Features',
   guides: 'Guides',
+  pricing: 'Pricing & Entitlements',
+  'legal-compliance': 'Legal Compliance',
   developer: 'Developer',
   faq: 'FAQ',
-  'legal-compliance': 'Legal Compliance',
   trust: {
     title: 'Trust Center',
     type: 'page'

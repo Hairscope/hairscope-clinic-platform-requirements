@@ -62,7 +62,7 @@ Manage multiple locations with centralized control. Organization admins oversee 
 
 ### Solo Clinics
 
-Everything a single clinic needs — from patient intake to treatment reports. Start with a trial, scale when ready.
+Everything a single clinic needs — from patient intake to treatment reports. Start small, scale when ready.
 
 ### Hair Treatment Specialists
 
