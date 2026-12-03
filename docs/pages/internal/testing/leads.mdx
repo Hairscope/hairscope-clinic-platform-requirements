@@ -1,0 +1,111 @@
+import { TestChecklistProvider, TestStep, TestProgress } from '../../../components/TestChecklist'
+
+# Leads (complete CRM test)
+
+<TestChecklistProvider storageKey="leads">
+<TestProgress total={17} />
+
+> ⚠️ **Status: feature branch, not yet in `dev`.** This whole module lives
+> on `feature/leads-backend` (hairscope-backend) and `feature/leads-frontend`
+> (hairscope-clinic-web) as of this writing. It has NOT been merged and is
+> not available in the standard dev/staging environments. Only test this
+> against a local checkout of those branches. Cross-reference
+> [Requirements → Leads](/internal/requirements/modules/05-leads).
+> Reference numbers below (`LEADS-T1`, `LEADS-T2`, ...) are local to this
+> testing document — not the Requirements docs' own numbering.
+>
+> A code-level audit of these branches already found real issues — this
+> checklist is written to specifically exercise those, not just the happy
+> path. See `docs/appointments-and-leads/VERIFICATION_FINDINGS.md` in both
+> repos for the full write-up this page is based on.
+
+---
+
+## LEADS-T1: A lead is captured and moves through the pipeline
+
+**As a** staff member, **I want to** see new leads arrive and move them
+through NEW → CONTACTED → QUALIFIED → CONVERTED/LOST, **so that** nothing
+falls through the cracks.
+
+**Route:** `/leads` (Kanban and Table views)
+
+### How to test (happy path)
+
+<TestStep id="leads-pipeline-1">Create a lead manually via "Create Lead" (name, contact info, source, priority). **Expect:** appears in the NEW column/row immediately.</TestStep>
+<TestStep id="leads-pipeline-2">Drag a lead's Kanban card from NEW to CONTACTED. **Expect:** status updates; the drag is guarded by an allowed-transition list, not a free-for-all.</TestStep>
+<TestStep id="leads-pipeline-3">Continue dragging through CONTACTED → QUALIFIED. **Expect:** same as above.</TestStep>
+<TestStep id="leads-pipeline-4">Open a lead's detail page (3-column layout: contact info, diagnostics, activity timeline). Add a free-text note via "Add Note". **Expect:** appears in the activity timeline immediately.</TestStep>
+<TestStep id="leads-pipeline-5">Search and filter the leads list (by search text, source, priority, status tab, "has selfie" toggle). **Expect:** results match the filters; switching between Kanban and Table view preserves the same filtered set.</TestStep>
+
+### Negative / edge cases
+
+<TestStep id="leads-pipeline-neg-1">Try to drag a card directly from NEW to CONVERTED (skipping CONTACTED/QUALIFIED) if the UI allows starting that drag at all. **Expect:** dropping onto CONVERTED or LOST columns should redirect you into the dedicated Convert/Mark-Lost modal rather than silently mutating the status — confirm this, don't assume a raw status jump succeeded just because the card moved.</TestStep>
+<TestStep id="leads-pipeline-neg-2">Log in as a role that should NOT have access to leads (if your org has such a role) and try to view/edit/delete a lead, including via a direct GraphQL call if you're comfortable doing so. **Expect per the audit findings: currently NO permission check exists on the Lead resolver at all** — any authenticated staff member, regardless of role/permissions, can read, edit, delete, and convert any lead today. If you can reproduce this, it's a known, already-flagged gap (see Known Issues) — don't file it as a new bug, but DO confirm it's still present before this merges.</TestStep>
+<TestStep id="leads-pipeline-neg-3">Try to log a STRUCTURED activity (e.g. "logged a phone call") as distinct from a free-text note. **Expect:** there is currently no UI path to do this — the `logLeadActivity` mutation exists in the data layer but nothing in the UI calls it. Only free-text notes are reachable today.</TestStep>
+
+---
+
+## LEADS-T2: A staff member converts a lead into a patient
+
+**As a** staff member, **I want to** convert a qualified lead into a real
+Patient record, **so that** their history (including any selfie
+photos/report) carries over.
+
+### How to test (happy path)
+
+<TestStep id="leads-convert-1">Open a QUALIFIED lead, click "Convert to Patient". Fill/confirm the conversion form. Submit.</TestStep>
+<TestStep id="leads-convert-2">**Expect:** the lead flips to CONVERTED status, a Patient record is created (or linked to an existing one), and this all happens atomically — if you can force a failure partway through (e.g. a network drop), confirm you don't end up with a lead marked CONVERTED but no actual Patient record, or vice versa.</TestStep>
+<TestStep id="leads-convert-3">If the lead had any existing appointments already linked to it (see the Appointments section — only testable once both modules are merged and the cross-link is wired), confirm they get re-pointed to the new Patient record.</TestStep>
+
+### Negative / edge cases
+
+<TestStep id="leads-convert-neg-1">Try to convert a lead that's already CONVERTED. **Expect:** rejected with a clear error, not a duplicate Patient record.</TestStep>
+<TestStep id="leads-convert-neg-2">Try to convert a lead still in NEW/CONTACTED status (not yet QUALIFIED) if the UI allows attempting it. **Expect:** either blocked in the UI, or rejected server-side — confirm which, and that a Patient is never created on a rejected attempt.</TestStep>
+
+---
+
+## LEADS-T3: A staff member marks a lead as lost
+
+### How to test (happy path)
+
+<TestStep id="leads-lost-1">Open a lead, click "Mark Lost" (or drag its card to the LOST column). Provide a reason if prompted. Confirm.</TestStep>
+<TestStep id="leads-lost-2">**Expect:** status flips to LOST; the lead remains visible/filterable (not deleted) for reporting purposes.</TestStep>
+
+---
+
+## LEADS-T4: "Book an appointment" from a lead
+
+**As a** staff member looking at a promising lead, **I want to** book them
+an appointment directly, **so that** I don't have to re-enter their
+information on the Appointments page.
+
+### How to test
+
+<TestStep id="leads-booking-1">From a lead's Kanban card, detail page, or header action, click "Book Appointment". **Expect per the intended design:** should land on the Appointments page with this lead pre-selected/linked. **Actual current behavior — confirm which you see:** the link navigates to `/appointments?leadId=...`, but as of this audit the Appointments page never reads that query parameter, and nothing in the booking flow has a `leadId` concept at all — the param is silently dropped. This is a known gap, not something to re-report as new, but it should block merging both branches until fixed.</TestStep>
+<TestStep id="leads-booking-2">On the booking modal itself, choose "Lead / Prospect" as the client type and fill in a name/email/phone. **Expect per the intended design:** should create or link a real Lead record. **Actual current behavior:** this information is currently just concatenated into the appointment's free-text notes field — no real Lead gets created or linked. Confirm this is still the case; it's the same underlying gap as above.</TestStep>
+
+### Known Issues
+
+- **No permission checks on the Leads API at all** — `LeadResolver` has
+  zero `@RequirePermission` decorators on any query or mutation, unlike
+  `AppointmentResolver` which correctly gates every endpoint. Since the
+  platform's permission guard fails OPEN when no permission metadata is
+  present, any authenticated staff member can read/edit/delete/convert
+  any lead today, regardless of their actual granted permissions. Leads
+  contain PII and health data (selfie photos, hair-loss staging) — this
+  should block merging until fixed.
+- **Lead→Appointment booking link is non-functional** — see the two steps
+  above. This is the Phase 5 "full-funnel integration" the design docs
+  describe as complete; it is not actually wired up on the frontend.
+- **No double-booking guard on the backend** — `bookAppointment` checks
+  for an overlapping slot and creates the appointment as two separate,
+  unguarded steps with no transaction and no unique index — two
+  simultaneous booking requests for the same slot can both succeed. Not a
+  Leads-specific bug, but surfaces through this same booking flow.
+- **E2E test suite for the full lead→appointment lifecycle does not
+  compile** as of the last refactor on the backend branch — it hasn't
+  actually run since, despite being marked "complete" in the branch's own
+  task list. Don't trust that document's "100% complete" claim for
+  anything in this area without independently re-verifying here first.
+
+</TestChecklistProvider>

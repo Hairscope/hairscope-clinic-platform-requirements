@@ -1,0 +1,104 @@
+import { TestChecklistProvider, TestStep, TestProgress } from '../../../components/TestChecklist'
+
+# Catalogs & Protocols
+
+<TestChecklistProvider storageKey="catalogs-protocols">
+<TestProgress total={26} />
+
+> App: **hairscope-clinic-web**. Cross-reference
+> [Requirements → Catalog](/internal/requirements/modules/07-catalog).
+> Terminology note: the requirements doc describes routines with a
+> `TimeSlot` vocabulary and a standalone reusable "Routine" library. The
+> actual code uses a different, newer model — **Protocol Templates**,
+> always attached to exactly one catalog item (not a shared library), with
+> five routine types: `INTERVAL`, `DAILY`, `SPECIFIC_DAYS`, `SESSION_PLAN`,
+> `AS_NEEDED`. Use the real model below; also see
+> [Implementations → routine-type-*](/internal/implementations) for the
+> per-type shape reference.
+>
+> Reference numbers below (`CAT-T1`, `CAT-T2`, ...) are local to this
+> testing document — not the Requirements docs' own numbering.
+
+---
+
+## CAT-T1: A staff member creates a catalog item
+
+**As a** staff member, **I want to** add a Service, Medication, Cosmetic, or
+Supplement to the catalog, **so that** it can be recommended in sessions and
+(for Services) booked.
+
+**Route:** `/catalog` (tabs: Services, Medications, Cosmetics, Supplements)
+→ "Add X" → `/catalog/new?type=X`
+
+**Preconditions:** logged in with `catalog:create` permission.
+
+### How to test (happy path)
+
+<TestStep id="cat-create-1">Click "Add Service" (or Medication/Cosmetic/Supplement). Fill title (max 40 characters), price, description (max 85 characters), optional external link. Click "Create".</TestStep>
+<TestStep id="cat-create-2">**Expect:** success toast, redirect to the new item's detail page at `/catalog/{id}`. A "Protocol Templates" tab is now available (it was hidden/blocked before the item existed).</TestStep>
+<TestStep id="cat-create-3">Upload a primary image on the detail page. **Expect:** only available once the item is saved, not on the `/catalog/new` form.</TestStep>
+
+### Negative / edge cases
+
+<TestStep id="cat-create-neg-1">Enter a title longer than 40 characters or a description longer than 85. **Expect:** blocked client-side with a toast before any network call.</TestStep>
+<TestStep id="cat-create-neg-2">Leave price empty or enter a negative price. **Expect:** blocked client-side with a toast ("Name, type, and a non-negative price are required").</TestStep>
+<TestStep id="cat-create-neg-3">Create a MEDICATION item and save it WITHOUT adding any protocol template at all. **Expect per requirements doc:** should be blocked — a MEDICATION item must have a routine. **Actual current behavior — verify which you get:** the item saves successfully with no protocol attached. If this is what you see, it's a known gap versus the documented requirement (not yet enforced), not something you're doing wrong.</TestStep>
+<TestStep id="cat-create-neg-4">Look for a "duration" or "qualified staff" field anywhere on a SERVICE item. **Expect:** neither exists today — there is no per-service duration field and no staff-qualification assignment anywhere in the schema or UI. Don't spend time hunting for it; this is confirmed not implemented.</TestStep>
+
+---
+
+## CAT-T2: A staff member edits an existing catalog item
+
+### How to test (happy path)
+
+<TestStep id="cat-edit-1">Open an existing item, change name/description/price/external link/status, save. **Expect:** success toast, changes reflected everywhere the item is shown.</TestStep>
+<TestStep id="cat-edit-2">Toggle the Active/Inactive switch directly from the `/catalog` list view (not just the detail page). **Expect:** works from the list without needing to open the item.</TestStep>
+
+### Negative / edge cases
+
+<TestStep id="cat-edit-neg-1">Try to change an item's type (Service → Medication etc.) after creation. **Expect:** the Type dropdown is disabled once the item is saved — type is effectively locked through the UI.</TestStep>
+<TestStep id="cat-edit-neg-2">Confirm there's no currency-configuration gate: even with no org/clinic currency explicitly set, the catalog still works and just falls back to displaying prices in USD. Don't expect a `CLINIC_CURRENCY_NOT_SET`-style hard block — it doesn't exist.</TestStep>
+
+---
+
+## CAT-T3: A staff member deletes a catalog item
+
+### How to test (happy path)
+
+<TestStep id="cat-delete-1">Open an item, click "Delete" (requires `catalog:manage`). **Expect:** a native browser confirm dialog (not a styled modal) — "Are you sure you want to delete this catalog item?"</TestStep>
+<TestStep id="cat-delete-2">Confirm. **Expect:** success toast, redirected to `/catalog`, item no longer appears in any list view (deletion is a soft delete — status flips to DELETED, filtered out by the default active-only query).</TestStep>
+
+### Negative / edge cases
+
+<TestStep id="cat-delete-neg-1">Delete a SERVICE item that (in a real environment with Appointments live) might have future bookings against it. **Expect today:** no impact-preview dialog, no count of affected appointments, no cascade-cancellation — this is because Appointments doesn't exist in this environment yet, and even the generic delete confirmation itself doesn't do any impact analysis regardless of item type. Once Appointments ships, re-verify this specific case — it should then show a warning and cascade-cancel future bookings.</TestStep>
+<TestStep id="cat-delete-neg-2">After deleting an item, try to find any way to view or restore it through the UI. **Expect:** there isn't one today — deleted items are not recoverable through the interface.</TestStep>
+
+---
+
+## CAT-T4: A staff member builds a protocol (routine) for a catalog item
+
+**Route:** `/catalog/{id}` → Protocol Templates tab
+
+### How to test (happy path)
+
+<TestStep id="cat-protocol-1">On a MEDICATION item, click "Add new protocol". **Expect:** a default routine pre-fills based on item type (MEDICATION defaults to a Daily schedule; SERVICE defaults to a Session Plan).</TestStep>
+<TestStep id="cat-protocol-2">Name the protocol, choose "Daily schedule", set the number of daily uses, and fill in exactly that many time-of-day/meal-timing/dosage slots. Save. **Expect:** success toast; if this is the first protocol on the item, it's automatically marked default (and the default toggle is disabled since it can't be turned off for the only protocol).</TestStep>
+<TestStep id="cat-protocol-3">Add a second protocol and mark IT as default instead. **Expect:** the previous default is unset, this one becomes default.</TestStep>
+<TestStep id="cat-protocol-4">Delete a protocol template. **Expect:** a native browser confirm naming the protocol, then removal. If you delete the current default, check carefully what happens to the "default" designation afterward — verify a new one gets assigned (or confirm the behavior you actually see, since this hasn't been independently confirmed).</TestStep>
+
+### Negative / edge cases
+
+<TestStep id="cat-protocol-neg-1">Set "Daily schedule" with `timesPerDay = 3` but only fill in 2 slots (or 4). **Expect:** rejected — the number of slots must exactly equal `timesPerDay`.</TestStep>
+<TestStep id="cat-protocol-neg-2">Add two slots with the identical time-of-day AND meal-timing combination (e.g. both "Morning" + "Before"). **Expect:** rejected — no two slots may share the same combination.</TestStep>
+<TestStep id="cat-protocol-neg-3">Try to set a "Daily schedule" (DAILY) routine type on a SERVICE item. **Expect:** rejected with a message that SERVICE routines cannot use DAILY.</TestStep>
+<TestStep id="cat-protocol-neg-4">Try to set "Session plan" (SESSION_PLAN) on a MEDICATION item. **Expect:** rejected with a message that MEDICATION routines cannot use SESSION_PLAN.</TestStep>
+<TestStep id="cat-protocol-neg-5">Try to create a standalone protocol/routine NOT attached to any catalog item (a reusable library entry). **Expect:** not possible — every protocol template requires a catalog item; there is no shared routine library separate from catalog items today, despite what the older requirements doc describes.</TestStep>
+
+---
+
+## CAT-T5: Treatment Kits and QualifiedStaff
+
+<TestStep id="cat-notimpl-1">Look for any way to bundle multiple catalog items into a single sellable "Treatment Kit". **Expect:** not implemented anywhere in the current codebase — no schema, no UI, no mutations. Don't spend testing time here; this entire feature doesn't exist yet.</TestStep>
+<TestStep id="cat-notimpl-2">Look for any way to restrict which staff members can provide a given SERVICE. **Expect:** also not implemented — no `qualifiedStaff` concept exists on catalog items today.</TestStep>
+
+</TestChecklistProvider>

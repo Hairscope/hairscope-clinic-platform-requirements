@@ -1,0 +1,164 @@
+import { TestChecklistProvider, TestStep, TestProgress } from '../../../components/TestChecklist'
+
+# Treatment Plans and Prescriptions (with signature flow)
+
+<TestChecklistProvider storageKey="treatment-plans">
+<TestProgress total={36} />
+
+> App: **hairscope-clinic-web**. Cross-reference
+> [Requirements → Catalog (CAT-7/CAT-8)](/internal/requirements/modules/07-catalog)
+> for the digital signature and document-signing acceptance criteria. The
+> single biggest spec-vs-actual gap on this page: the requirements doc
+> describes edited-after-signing changes appearing as a struck-through line
+> item with a reason, inside the SAME PDF. **What's actually implemented is
+> document versioning** — an edit marks the current signed document
+> outdated, and a fresh review+sign creates a new version that supersedes
+> the old one (which remains retrievable on its own). There is no
+> strike-through rendering and no "reason for change" field anywhere in the
+> edit mutations. Test against the versioning model below, not the
+> strike-through description.
+>
+> Reference numbers below (`TP-T1`, `TP-T2`, ...) are local to this testing
+> document — not the Requirements docs' own numbering.
+
+---
+
+## TP-T1: A doctor uploads their digital signature (one-time setup)
+
+**Route:** `/profile` → Digital Signature card
+
+**Preconditions:** any authenticated staff member — no special permission
+required, this is self-service on your own profile.
+
+### How to test (happy path)
+
+<TestStep id="tp-sig-1">Upload a PNG or JPEG image under 2MB as your signature. **Expect:** uploads and saves immediately; it's now used for all future document signing by you.</TestStep>
+<TestStep id="tp-sig-2">Upload a NEW signature image later, replacing the first. **Expect:** the old one is deleted from storage and the new one takes over — there is no "delete signature" button anywhere, uploading a replacement is the only way to change it. Confirm this is what you see; it's intentional, not a missing feature.</TestStep>
+
+### Negative / edge cases
+
+<TestStep id="tp-sig-neg-1">Upload a file over 2MB. **Expect:** rejected — file too large.</TestStep>
+<TestStep id="tp-sig-neg-2">Upload a non-PNG/JPEG file (e.g. a PDF or GIF). **Expect:** rejected — only PNG and JPEG are accepted for signatures specifically (other upload areas in the app may accept more types; this restriction is specific to the signature path).</TestStep>
+
+---
+
+## TP-T2: A doctor recommends catalog items in a session
+
+**Route:** `/patients/[id]/sessions/[sessionId]/treatment-plan`
+
+**Preconditions:** the session must be SAVED or COMPLETED — a Treatment
+Plan is auto-created the first time you land on this page for an eligible
+session. On a DRAFT session, this page should tell you it requires a
+SAVED/COMPLETED session instead of showing the editor.
+
+### How to test (happy path)
+
+<TestStep id="tp-recommend-1">Pick a catalog type (Service/Medication/Cosmetic/Supplement), search, and click an item to add it as a recommendation.</TestStep>
+<TestStep id="tp-recommend-2">Click the SAME item again. **Expect:** it's removed — adding is a toggle, not additive duplication.</TestStep>
+<TestStep id="tp-recommend-3">Open a recommendation's editor and adjust its protocol/routine, priority, and instructions. Save.</TestStep>
+<TestStep id="tp-recommend-4">Reorder recommendations using the up/down controls.</TestStep>
+
+### Negative / edge cases
+
+<TestStep id="tp-recommend-neg-1">Try to add a MEDICATION item with no protocol/routine selected and no custom routine entered. **Expect:** rejected — MEDICATION recommendations require a routine.</TestStep>
+<TestStep id="tp-recommend-neg-2">Add, remove, or reorder a recommendation on a plan whose documents are already SIGNED. **Expect:** editing is still allowed at this layer for edits/reorders — but ADDING a brand-new recommendation to an already-SIGNED plan should be specifically rejected with a message about needing to go through the document workflow to reopen it. Test add vs. edit/reorder separately, since they may not behave the same way.</TestStep>
+
+---
+
+## TP-T3: The doctor's clinical note
+
+**Route:** session detail page `/patients/[id]/sessions/[sessionId]` (not
+the treatment-plan page itself)
+
+### How to test
+
+<TestStep id="tp-note-1">Add/edit the clinical note on the session detail page. Save.</TestStep>
+<TestStep id="tp-note-2">Check the Clinical Trichoscopy Report. **Expect:** the note appears there.</TestStep>
+<TestStep id="tp-note-3">Check the Treatment Plan and Prescription PDFs. **Expect (unverified — confirm directly):** the note should NOT appear in either of these documents, since it's meant to be exclusive to the Clinical Report. This hasn't been independently confirmed by inspecting the actual generated PDF content — if you find the note leaking into the Treatment Plan/Prescription, that's worth a specific bug report with a copy of the generated PDF attached.</TestStep>
+
+---
+
+## TP-T4: Generating a Treatment Plan and/or Prescription
+
+**As a** doctor, **I want to** generate the right document(s) automatically
+based on what I recommended, **so that** I don't have to remember to
+separately request a Prescription for medication items.
+
+**Route:** `/patients/[id]/sessions/[sessionId]/view-documents` (tabs:
+Report / Treatment Plan / Prescription)
+
+### How to test (happy path)
+
+<TestStep id="tp-generate-1">On a plan with only non-medication recommendations (services/cosmetics/supplements), trigger a review/regenerate. **Expect:** only a Treatment Plan document is produced — no Prescription tab content.</TestStep>
+<TestStep id="tp-generate-2">Add at least one MEDICATION recommendation to the same plan, then review/regenerate again. **Expect:** a Prescription is now ALSO produced. There is no separate manual toggle for this — it's automatic based on whether any medication item is present.</TestStep>
+<TestStep id="tp-generate-3">Compare the two documents' content. **Expect:** the Treatment Plan lists everything EXCEPT medication items; the Prescription lists ONLY the medication items. Confirm the Prescription specifically includes the signer's license number, and check whether the Treatment Plan also includes it or correctly omits it — this specific difference hasn't been independently verified against the actual rendered PDF.</TestStep>
+
+### Negative / edge cases
+
+<TestStep id="tp-generate-neg-1">Try to generate documents for a plan with ZERO active recommendations. **Expect:** rejected — at least one recommendation is required.</TestStep>
+<TestStep id="tp-generate-neg-2">Look for a manual "Regenerate" button as a normal (non-developer) staff member in a production-like environment. **Expect to confirm directly:** as of this writing, this action may be gated behind a developer-only flag in the UI. If you cannot find any way to trigger the first review/generation as a normal user, that's a significant finding — it would mean the happy path itself is unreachable for real staff, not just a missing nice-to-have. Report this explicitly either way (found it / couldn't find it) rather than assuming.</TestStep>
+
+---
+
+## TP-T5: A doctor signs a Treatment Plan or Prescription
+
+**As a** doctor, **I want to** formally sign off on the document, **so
+that** it becomes an official, shareable clinical record.
+
+### How to test (happy path)
+
+<TestStep id="tp-sign-1">With your signature already uploaded (see the Digital Signature story above), open a document that's in REVIEWED status. Click "Sign".</TestStep>
+<TestStep id="tp-sign-2">**Expect:** the document status becomes SIGNED, and the signer's name/date are recorded. Download and Share actions become enabled for the first time.</TestStep>
+<TestStep id="tp-sign-3">Confirm review and signing really are two separate, deliberate actions — reviewing/generating a document should NOT automatically sign it.</TestStep>
+
+### Negative / edge cases
+
+<TestStep id="tp-sign-neg-1">Try to sign WITHOUT having uploaded a signature first. **Expect:** blocked with a clear "signature required" message before any network call is even made — and the server independently re-checks this too, so it's not relying on the client alone.</TestStep>
+<TestStep id="tp-sign-neg-2">Try to sign a document that's still in DRAFT status (never reviewed). **Expect:** rejected — only REVIEWED documents can be signed.</TestStep>
+<TestStep id="tp-sign-neg-3">Try to sign a document that's already SIGNED. **Expect:** rejected — same "only REVIEWED documents can be signed" error.</TestStep>
+<TestStep id="tp-sign-neg-4">Try to download or share a document that is NOT yet signed (still DRAFT or REVIEWED). **Expect:** the Download/Share actions are disabled — confirmed unsigned drafts cannot be shared, matching the requirement exactly.</TestStep>
+
+---
+
+## TP-T6: Editing recommendations after a document is already signed
+
+**As a** doctor, **I want to** correct or update the treatment plan after
+I've already signed it, **so that** the patient's record stays accurate —
+without pretending the original signed version never existed.
+
+This is the section where the requirements doc and the actual
+implementation diverge the most (see the note at the top of this page) —
+test against what the code ACTUALLY does, described below, not the
+strike-through description in the requirements doc.
+
+### How to test (happy path — versioning model)
+
+<TestStep id="tp-resign-1">Sign a Treatment Plan or Prescription. Note which version you just signed.</TestStep>
+<TestStep id="tp-resign-2">Go back to the treatment-plan editor and add, remove, or edit a recommendation.</TestStep>
+<TestStep id="tp-resign-3">Return to the documents view. **Expect:** the previously-signed document is now flagged as needing regeneration (outdated) — check the exact status/label shown, since the precise wording hasn't been independently pinned down.</TestStep>
+<TestStep id="tp-resign-4">Trigger review/regenerate again. **Expect:** a NEW, unsigned version is created.</TestStep>
+<TestStep id="tp-resign-5">Sign the new version. **Expect:** the new signed version supersedes the old one going forward, but the OLD signed PDF should remain independently retrievable (not overwritten or deleted) — if you can access document history/versions, confirm the old one is still there.</TestStep>
+<TestStep id="tp-resign-neg-1">Look for a struck-through line item, or a "reason for change" field, anywhere in this flow. **Expect: neither exists.** This is the confirmed gap versus the requirements doc — don't spend time hunting for UI that isn't there.</TestStep>
+
+---
+
+## TP-T7: Re-signing after a signature image changes
+
+**As a** doctor who's updated my signature image, **I want to** re-sign
+documents I signed with my OLD signature, **so that** the record reflects
+my current signature.
+
+### How to test
+
+<TestStep id="tp-resign2-1">Sign a document, then go to `/profile` and upload a NEW signature image (replacing the old one).</TestStep>
+<TestStep id="tp-resign2-2">Return to that already-signed document. **Expect:** a "Re-sign" action appears, since the document's frozen signature snapshot no longer matches your current profile signature.</TestStep>
+<TestStep id="tp-resign2-3">Re-sign it. **Expect:** a new version is created with the updated signature baked in; the document's actual clinical content is NOT refreshed against current session/patient data — only the signature changes, deliberately.</TestStep>
+<TestStep id="tp-resign2-neg-1">Log in as a DIFFERENT staff member (not the original signer) and try to re-sign the same document. **Expect:** rejected — only the original signer can re-sign it.</TestStep>
+
+---
+
+## TP-T8: Treatment Kits as a single line item
+
+<TestStep id="tp-kits-1">Look for any way to recommend a bundled "Treatment Kit" (multiple items sold as one) rather than individual catalog items. **Expect:** not verified as implemented in the treatment-plan flow as of this writing — this needs a dedicated follow-up check before you can test it meaningfully. If you find it works, update this page with real steps; if you find it doesn't exist, move this note to the Catalogs & Protocols page's "not implemented" list instead.</TestStep>
+
+</TestChecklistProvider>

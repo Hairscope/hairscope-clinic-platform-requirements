@@ -1,7 +1,10 @@
 # Hairscope Clinic Platform — Production Readiness Checklist
 
-> Status: Draft · First written September 2026 · **Updated December 2026**
-> (code as of the merge of the leads and appointments PRs into `dev`, 2 Dec 2026).
+> Status: Draft · First written September 2026 · **Updated 3 December 2026**
+> (code as of the merge of the leads and appointments PRs into `dev`, 2 Dec 2026,
+> plus the GDPR / HIPAA work on the unmerged branch `feature/gdpr-hipaa-compliance`
+> in `hairscope-backend` and `hairscope-clinic-web`. Items marked **(branch)**
+> exist only there until it is merged and deployed).
 > Source: `project_overview.md`, `.kiro/specs/hairscope-clinic-platform/requirements/modules/`,
 > and a direct code audit of `hairscope-backend`, `hairscope-clinic-web`,
 > `hairscope-admin` and `hairscope-selfie` (which holds both web components).
@@ -18,7 +21,11 @@ What changed since the September version, in one line each:
 - Leads (7), Appointments (8) and clinic Billing (9) are now built, backend and frontend.
 - The selfie widget's lead capture has a backend to land on (13), and the appointment booking widget exists inside `hairscope-selfie` (14). The earlier "absent everywhere" claim was wrong.
 - Digital signatures on treatment plans and prescriptions are built (6).
-- Patient GDPR erasure exists but is shallow (3). The audit trail still can't be read.
+- **Audit and compliance (3) is built on a branch (not merged):** a readable audit
+  trail with patient-data reads logged, full patient erasure and export,
+  consent capture, encryption of patient data at rest, sign-in lockout and
+  access checks. It still needs a key setup, a data migration and the
+  non-code items (agreements, policies) before it counts as launched.
 - Notification, Reminder and Communication Policy (10–12) are still **not on `dev`**. A first implementation sits on the unmerged branch `feature/notifications-and-reminders`.
 - New: staff calendar sync with Google and Outlook (16), and a deployment and environment section (17).
 
@@ -65,30 +72,82 @@ requirement (GI invariants) for any clinic that deactivates staff who own record
 
 ---
 
-## 3. Audit & Compliance — 🚩 Blocking gap
+## 3. Audit & Compliance — ⚠️ Built on a branch, not merged
 
-- [x] ✅ Audit log **write path** (`AuditService.append()`), now called by many
-      modules (sessions, patients, billing, GDPR erase, and more)
-- [ ] ❌ **No audit log read API.** The audit module has no resolver at all
-      (re-verified December 2026). Nothing can query or export audit history.
-- [ ] ❌ Frontend `/audit` page is still a hardcoded mock array
-      (6 fake rows), not connected to any service
-- [ ] ⚠️ **GDPR erasure exists but is shallow.** A staff member can erase a
-      patient (`gdprErasePatient`, confirmation dialog in the UI, audited as
-      `PATIENT_GDPR_ERASED`). It only anonymizes the patient record itself
-      (name, email, phone, date of birth, age, external id). It does **not**
-      reach: session images and files in cloud storage, session data and
-      reports, medical documents, treatment documents and PDFs, invoices,
-      or the client name, phone and email copied into **appointment
-      snapshots**, nor linked leads. Leads can be "deleted", which is a soft
-      erase flag (`isErased`), not removal. Staff erasure does not exist.
-- [ ] ❌ **No consent record tracking**
+Built on `feature/gdpr-hipaa-compliance` (backend and clinic web, all
+committed, **not pushed or merged**). Controls, rollout steps and open items
+are written up in `hairscope-backend/COMPLIANCE.md`.
 
-**Status: Not production-ready.** Still the one blocker that applies
-whatever the launch scope. The platform is explicitly GDPR + HIPAA scoped
-(`project_overview.md`, System Principle #2). Needed: a readable and
-exportable audit trail, and an erasure that actually removes or anonymizes
-everything tied to a person.
+**Built (branch):**
+
+- [x] ✅ **Audit trail is readable.** Settings → Compliance → Audit log (the old
+      mock page is replaced) with filters by action, record type, record id and dates.
+      Organization admins see the whole organization, clinic admins their own
+      clinic, nobody else. Viewing the log is itself logged.
+- [x] ✅ **Reads of patient data are logged**, not only changes: patient and
+      patient list, documents, sessions, images, analysis, reports. Entries
+      cannot be edited or deleted through the app, and patient details are
+      stripped from them.
+- [x] ✅ **Erasure reaches everything.** Sessions, images, analysis, reports,
+      documents, treatment plans and the stored files are deleted; the patient
+      and linked leads are blanked; appointment notes cleared; calendar events
+      refreshed; invoices, receipts and refunds are kept as financial records
+      with their PDFs removed. Admins only, typed-name confirmation.
+- [x] ✅ **Data export** (access / portability): built in the background as a
+      zip (patient.json, every session with images, analysis images and report
+      PDFs, documents, billing PDFs). The requester gets an email when it is
+      ready; it stays 48 hours; every request and download is logged with the
+      IP. Admins only, from the patient's Compliance tab; history under
+      Settings → Compliance → Data requests.
+- [x] ✅ **Erased patients are hidden** from the patient list, search and
+      links; new sessions, appointments, documents and edits are refused;
+      appointments and invoices show "Erased patient".
+- [x] ✅ **Audit entries carry the IP** for every action (a bug dropped it for
+      service-written entries), and denied attempts are logged.
+- [x] ✅ **Consent recorded**: required checkbox when adding a patient and when
+      converting a lead into a new patient; stored with who, when and the
+      wording version.
+- [x] ✅ **Encryption at rest** of names, email, phone, date of birth, clinical
+      notes, questionnaire answers, appointment notes, treatment snapshots,
+      lead notes, form answers and webhook payloads. Search still works
+      (start of a word, any 3+ digit run of a phone number).
+- [x] ✅ **Sign-in protection**: 5 failed attempts lock an email for 15 minutes.
+- [x] ✅ **Access check on sessions**: reading or changing a session, image or
+      analysis by id now verifies it belongs to the caller's organization
+      (before, several reads accepted any id).
+- [x] ✅ Patient file links last one hour; security headers on API responses;
+      email addresses masked in server logs.
+
+**Still to do before this counts as launched:**
+
+- [ ] ❌ **Merge and deploy the branch** to dev, then staging, then production.
+- [ ] ❌ **Run the encryption migration** on each database (back up first, dry
+      run, then apply; steps in `COMPLIANCE.md`). Keys are generated and set
+      as GitHub secrets for development, staging and production; **keep a
+      copy of each key in a secret manager**, a lost key means unreadable data.
+      Dev and staging share one database and therefore one key.
+- [ ] ⚠️ Erasure was tested on a throwaway patient; deleting real stored files,
+      and an organization admin erasing in another clinic, were not exercised.
+- [ ] ⚠️ **Automatic logoff is off by default.** HIPAA lists it as addressable;
+      record your decision in the risk analysis (or turn it on with
+      `SESSION_IDLE_TIMEOUT_MINUTES` and `NEXT_PUBLIC_IDLE_TIMEOUT_MINUTES`).
+- [ ] ❌ **No multi-factor sign-in.** Not required by HIPAA today (the proposed
+      2025 rule would require it; not final as of late 2026, target mid-2027).
+- [ ] ⚠️ Clinics in one organization share patient records by design. If a
+      clinic must be hidden from its siblings, that needs a separate rule
+      (see module 2, record visibility).
+- [ ] ⚠️ No key rotation tooling; backend lint is not set up (the repo's lint
+      script has no dependencies installed).
+- [ ] ❌ **Outside the code:** signed business associate agreements (MongoDB
+      Atlas, Google Cloud, email provider, any AI vendor that receives patient
+      images), a privacy notice for the consent text, a breach response
+      procedure, retention and access-review policies, staff training, and
+      encrypted, retention-covered backups.
+
+**Status: Built, not yet launched.** The code blocker is closed on the
+branch; what remains is deployment, the migration, and the non-code items.
+The platform is explicitly GDPR + HIPAA scoped (`project_overview.md`, System
+Principle #2), and the non-code items are as much a launch gate as the code.
 
 ---
 
@@ -98,12 +157,14 @@ everything tied to a person.
 - [x] ✅ Medical documents upload
 - [x] ✅ Linked leads card on the patient page; a lead can be linked to an
       existing patient on conversion
-- [x] ✅ GDPR erasure action in the UI (backend is shallow, see module 3)
+- [x] ✅ GDPR export and erase live in the patient's Compliance tab (last tab),
+      admins only (on a branch, see module 3)
+- [x] ✅ Consent checkbox on the add-patient form (branch, see module 3)
 - [ ] ⚠️ Treatment progress graph (`hairCount`/`thickness`/`coverage` across
       completed sessions) — not re-verified; a session comparison module
       exists. Spot-check before launch.
 
-**Status: Production-ready pending module 3.**
+**Status: Production-ready once module 3's branch is deployed and migrated.**
 
 ---
 
@@ -170,7 +231,10 @@ and the two null metrics are the open items.
       (`test/e2e/leads-appointments-lifecycle.e2e-spec.ts`)
 - [ ] ⚠️ Assignment: the org setting `MANUAL` / `ROUND_ROBIN` exists; the
       round-robin distribution itself was not verified
-- [ ] ⚠️ Lead erasure is a soft flag (see module 3)
+- [x] ✅ Lead erasure is part of patient erasure on the branch (blanks the
+      lead, deletes its timeline and files); a lead with no patient has no
+      erase action yet
+- [x] ✅ Converting a lead into a new patient asks for consent (branch)
 - [ ] ⚠️ Lead events do not notify anyone until module 10 ships
 
 **Status: Built.** Needs manual end-to-end testing and the items above.
@@ -367,6 +431,8 @@ items are contained follow-ups.
       whether it needs a note in the privacy policy or data-processing terms.
 - [ ] ⚠️ A deactivated staff member's future appointments and calendar events
       stay in place (see module 2)
+- [x] ✅ Erasing a patient refreshes the calendar events of their appointments
+      (branch), so a client name shown there is replaced
 
 **Status: Works for testers; blocked for real clinics by Google verification,
 and Outlook needs its app.**
@@ -376,17 +442,27 @@ and Outlook needs its app.**
 ## 17. Deployment & Environments — new
 
 - [x] ✅ CI runs typecheck and build (backend) and lint and typecheck
-      (clinic web) on every PR; deploy workflows exist for `dev`, `staging`
-      and `main`, each tied to a GitHub Environment
+      (clinic web) on every PR. The backend's deploy workflow has jobs for
+      `dev`, `staging` and `main`, each tied to a GitHub Environment (the
+      clinic web and admin pipelines were not reviewed in this pass).
 - [ ] ⚠️ **Every new environment variable must be added in two places**: the
       `deploy.yml` env block and the GitHub Environment secrets. The deploy
       rewrites the VM `.env` from a fixed list, so a variable that is only in
       `.env.example` never reaches a server. (This was missed once for the
       calendar variables and fixed in PR #30.) Check this on every PR that
       touches config.
-- [ ] ⚠️ `dev` has hotfixes it has not received back from `staging`/`main`
-      in each repo (release branches `release/staging-*`). Back-merge before
-      the next release so the environments stop drifting.
+- [ ] ❌ **Merging the compliance branch needs the encryption key first.**
+      `FIELD_ENCRYPTION_KEY` is already a GitHub secret in all three
+      environments and `deploy.yml` passes it, but a server in production mode
+      **refuses to start without it**. Local, dev, devserver and staging share
+      the database `hairscope-dev`, so they must keep the same key and be
+      deployed together; encrypt (migrate) only after dev and staging run the
+      new code, or they will show scrambled names.
+- [ ] ⚠️ `dev` was missing the hotfixes shipped on `staging`/`main` (release
+      branches `release/staging-*`) in each repo. On 2 Dec 2026 `main` was
+      merged into the **local** `dev` of clinic web and the backend, but not
+      pushed, and `hairscope-admin` was not touched. Push or PR those
+      merges so the environments stop drifting.
 - [ ] ⚠️ Stale branches and one unmerged feature branch
       (`feature/notifications-and-reminders`) should be cleaned up or
       scheduled, so "what is in production" is easy to answer
@@ -397,13 +473,42 @@ and Outlook needs its app.**
 
 ---
 
+## 18. Dashboard — ⚠️ Built on a branch, not merged
+
+Built on `feature/dashboard-stats` (backend `dashboardStats` query, clinic web
+dashboard page). Numbers are computed from the records on each load, with no
+counter collection. Month navigator (clinic time zone), per-card permissions
+(a card shows "–" when the user cannot view that module), revenue in the
+clinic currency.
+
+- [x] ✅ **Leads:** new leads, converted to patients, action pending (still
+      NEW), average response time (lead creation to first logged call,
+      message, meeting or note on the timeline).
+- [x] ✅ **Appointments:** booked in the month (cancelled included), how many of
+      those completed, rescheduled and cancelled by the month the change
+      happened.
+- [x] ✅ **Patients:** new patients (Live View test patient excluded), sessions
+      completed, trichoscopy analyses completed, patients with a cancelled or
+      no-show appointment.
+- [x] ✅ **Revenue:** payments received minus refunds issued; product and
+      service sales from lines of invoices fully paid in the month.
+- [ ] ⚠️ **Time Saved:** only "Longest session" is real (completed minus
+      created). The saved-time estimate is still to be defined, so it shows 0.
+- [ ] ⏸ **API Usage:** shows 0, usage is not metered yet.
+- [ ] ⚠️ Organization-admin view across all clinics is not built (the
+      dashboard is per clinic).
+- [ ] ⚠️ "Longest session" is created-to-completed, so a draft left open for
+      days inflates it.
+
+---
+
 ## Summary
 
 | # | Module | Backend | Frontend | Blocking? |
 |---|--------|---------|----------|-----------|
 | 1 | IAM | ✅ | ✅ | No |
 | 2 | Organization | ✅ / ❌ record reassignment | ✅ | Maybe, if clinics deactivate staff who own records |
-| 3 | Audit & Compliance | ❌ read API, ⚠️ shallow erasure, ❌ consent | ❌ mock page | **Yes, compliance** |
+| 3 | Audit & Compliance | ⚠️ built on branch (audit, erasure, consent, encryption) | ⚠️ built on branch | **Yes: merge, migrate, and the non-code items** |
 | 4 | Patients | ✅ | ✅ | No (erasure depth is module 3) |
 | 5 | Sessions | ✅ | ✅ | No; decide the completion rule |
 | 6 | Catalog | ✅ (signature built) | ✅ | No |
@@ -420,9 +525,11 @@ and Outlook needs its app.**
 | 17 | Deployment & environments | — | — | Process gaps, not code |
 
 ### One unconditional blocker (regardless of launch scope)
-1. **Module 3, Audit & Compliance.** The audit trail cannot be read, and the
-   erasure only anonymizes the patient row while their images, sessions,
-   documents, invoices and appointment snapshots stay.
+1. **Module 3, Audit & Compliance.** The code now exists on
+   `feature/gdpr-hipaa-compliance`. It is a blocker until it is merged,
+   deployed with its key, and the data migrated, and until the non-code items
+   (business associate agreements, privacy notice, breach procedure,
+   retention and training policies) are in place.
 
 ### Scope-dependent blockers
 - **Reminders and alerts** (modules 10, 11, 12): one implementation exists on
@@ -446,8 +553,13 @@ launch" items inside modules 2, 8 and 17 need to close.
 - This pass (December 2026) read the current code on local `dev`, which
   contains the merged leads and appointments PRs and the `main` hotfixes, and
   compared branches against `origin/dev` in all three repos.
-- **Verified by reading code this pass:** no audit read API; audit page mock;
-  shallow patient erasure; unregistered `UnresolvedRecordsChecker`; digital
+- **Module 3 (3 Dec 2026)** reflects the compliance branch, tested against the
+  running backend (consent, audit, erasure, role checks, lockout, headers,
+  cross-organization blocking) and throwaway databases (encryption and its
+  migration). The full backend unit suite passes (1,309 tests). It has not been
+  run on dev or staging data.
+- **Verified by reading code in the December pass:** unregistered
+  `UnresolvedRecordsChecker`; digital
   signature flow; `volumeRetained` / `hairScore` still null; appointment
   settings not enforced; empty notification and reminder workers on `dev`;
   the notification branch's contents; widget versus backend call shapes;

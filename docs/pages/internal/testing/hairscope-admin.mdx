@@ -1,0 +1,258 @@
+import { TestChecklistProvider, TestStep, TestProgress } from '../../../components/TestChecklist'
+
+# Hairscope Admin (Admin user only)
+
+<TestChecklistProvider storageKey="hairscope-admin">
+<TestProgress total={56} />
+
+> App: **hairscope-admin** (staff-only internal tool — catalog/plan
+> management, subscribers, subscriptions, referral config) plus the public
+> pricing/checkout pages it also serves for prospective customers. Not the
+> same app as hairscope-clinic-web, which is what an organization's own
+> staff use day to day (covered on the other pages in this section).
+>
+> Reference numbers below (`ADMIN-T1`, `ADMIN-T2`, ...) are local to this
+> testing document — they are NOT the same numbering as the Requirements
+> docs' `IAM-1`/`CAT-7`-style IDs, which describe a different thing
+> (acceptance criteria, not test scripts). Use these IDs when referring to
+> a specific test in a bug report or PR description.
+
+State which environment you're testing (local / dev / staging) — gateway
+behavior (Razorpay/Stripe test mode vs live) can differ.
+
+---
+
+## ADMIN-T1: A prospect finds and pays for a plan
+
+**As an** organization already using the platform, **I want to** buy a plan
+from inside my account, **so that** my purchase is tied to my organization
+automatically.
+
+**Important — this flow does NOT start from an anonymous visit to the
+public pricing page.** There is no way to reach a working checkout by
+landing on `/plans` cold. The actual flow always starts from an
+**authenticated hairscope-clinic-web session**:
+
+1. In hairscope-clinic-web, an org admin clicks "Choose a plan" (this
+   button appears on the Current Subscriptions, Usage, and History tabs'
+   empty states under `/settings/subscription`).
+2. That click calls the `createBillingHandoff` mutation against the
+   authenticated backend, which mints a short-lived, single-use token —
+   the organization itself is never put in the URL, only this opaque
+   token.
+3. The browser is redirected to hairscope-admin's `/plans?handoff=<token>`
+   — this is the FIRST time `/plans` is ever visited in the real flow, and
+   it already carries the token.
+4. Picking a plan on `/plans` carries the `handoff` token forward to
+   `/checkout?handoff=<token>&planKey=...`, which is where the token
+   actually gets redeemed.
+
+`/checkout` explicitly requires both `handoff` and `planKey` in the URL —
+if either is missing, it shows "This checkout link is incomplete. Start
+from your Hairscope account..." and does nothing further. **You cannot
+test checkout by visiting `/plans` directly and clicking through as an
+anonymous user** — always start from clinic-web's Subscription settings.
+
+**Preconditions:** logged in to hairscope-clinic-web as an org admin. At
+least one ACTIVE, non-custom PlanVersion exists.
+
+### How to test (happy path)
+
+<TestStep id="admin-checkout-1">In hairscope-clinic-web, go to `/settings/subscription` and find a "Choose a plan" button (Current Subscriptions/Usage/History tab empty state). Click it. **Expect:** briefly shows a loading state ("Opening plans"), then the browser navigates to hairscope-admin's `/plans?handoff=...` with the token already present in the URL.</TestStep>
+<TestStep id="admin-checkout-2">On the pricing page, confirm every product with an available plan renders its own section, each plan card showing name, price, billing interval, and bundled feature bullets — AND that the `handoff` token is still present in the URL/links as you browse (check "View plans"/back links keep it).</TestStep>
+<TestStep id="admin-checkout-3">Choose a plan. **Expect:** navigates to `/checkout` with `handoff`, `planKey`, and `productKey` all present in the URL — checkout should immediately move past the "incomplete link" state into "Preparing secure checkout".</TestStep>
+<TestStep id="admin-checkout-4">Complete the gateway's hosted checkout with a valid test card/UPI. **Expect:** redirected to `/success`, then a "go back to platform" link that lands on the real clinic-web host for this environment (e.g. `platform-dev.hairscope.ai`) — not a placeholder or dead host.</TestStep>
+<TestStep id="admin-checkout-5">Check the org's Subscription settings in clinic-web (`/settings/subscription` → Current subscriptions tab). **Expect:** the new subscription appears as ACTIVE (or TRIALING if the plan has a trial) within a few seconds of the webhook landing.</TestStep>
+
+### Negative / edge cases
+
+<TestStep id="admin-checkout-neg-1">Visit hairscope-admin's `/plans` directly with NO `handoff` param at all (simulating a cold, anonymous visit). Browse and pick a plan anyway. **Expect:** you land on `/checkout` with no `handoff` param either, and see "This checkout link is incomplete" — confirm this is what happens; it's expected behavior, not a bug, but worth confirming the error state is clear rather than a crash.</TestStep>
+<TestStep id="admin-checkout-neg-2">Use the `plansHref`/"View plans" link from a checkout error state to go back and pick a different plan. **Expect:** the SAME handoff token is preserved on that link — the token is only consumed by the backend on an actual successful purchase, so picking a different plan after a failed attempt (e.g. a clinic-limit error) should still work with the original token, not require minting a new one.</TestStep>
+<TestStep id="admin-checkout-neg-3">Try to reuse a handoff token after it's already been successfully redeemed once (e.g. reload `/checkout` with the same URL after a completed purchase, or manually revisit an old checkout link from browser history). **Expect:** a clear "invalid, already used, or expired" error with a "Back to Hairscope" link that returns to clinic-web to start over with a fresh token — not a silent success or a duplicate purchase.</TestStep>
+<TestStep id="admin-checkout-neg-4">Abandon checkout partway (close the tab before completing payment). **Expect:** no Subscription is created in an ACTIVE state; a PENDING row may exist but should not grant any entitlement.</TestStep>
+<TestStep id="admin-checkout-neg-5">Use a card the gateway will decline (test-mode decline card). **Expect:** checkout shows a clear failure, no ACTIVE subscription is created, and retrying with a valid card afterward still works (same handoff token, per the "not yet consumed on failure" behavior above).</TestStep>
+<TestStep id="admin-checkout-neg-6">Try to buy a plan whose clinic-seat cap is below your organization's current active clinic count. **Expect:** a specific "This plan does not cover your clinics" error (not a generic failure), with both a "View plans" option and a "Manage clinics" link back to clinic-web's organization settings.</TestStep>
+
+---
+
+## ADMIN-T2: An admin creates a new plan (all fields and entitlement types)
+
+**As an** admin, **I want to** create a new Plan under a Product with the
+correct price, billing terms, and entitlement grants, **so that** it's
+purchasable and actually grants the right access once purchased.
+
+This test was previously written too narrowly (price + interval only) —
+the create form has significantly more required and optional fields than
+that, and the entitlements editor is the part that actually determines
+what a purchase grants. Test the WHOLE form, not just the price fields.
+
+**Preconditions:** logged in to hairscope-admin. At least the
+`clinic_platform` and `selfie_analysis` products exist (or whichever real
+product keys exist in your environment — check the Product dropdown for
+the actual list).
+
+### How to test — every field on the Create Plan form
+
+<TestStep id="admin-createplan-1">Open "New Plan". Select a **Product** from the dropdown. **Expect:** the dropdown lists every real product (at minimum Clinic Platform and Selfie Analysis, or your environment's actual product set) — confirm it's not empty and not showing stale/deleted products.</TestStep>
+<TestStep id="admin-createplan-2">Enter a **Plan key** (e.g. `bloom`) and **Display name** (e.g. `Bloom`). **Expect:** both are required — try submitting with either blank and confirm it's rejected with "Product, plan key, and display name are required" before any network call.</TestStep>
+<TestStep id="admin-createplan-3">Set **Billing type** to `Recurring`. **Expect:** this reveals additional fields — Billing interval and Free trial (days) — that don't appear for `One-time`.</TestStep>
+<TestStep id="admin-createplan-4">With Recurring selected, set **Billing interval** to each option in turn at least once across your testing (Daily/Monthly/Quarterly/Half-yearly/Annual) to confirm the dropdown works and the value round-trips correctly after creation.</TestStep>
+<TestStep id="admin-createplan-5">Set a **Free trial (days)** value (e.g. 7). **Expect:** leaving this blank should mean no trial at all — confirm both a blank trial and a real trial value each produce the behavior you expect when you later subscribe to this plan (see ADMIN-T1).</TestStep>
+<TestStep id="admin-createplan-6">Confirm **Currency** is shown as a fixed, disabled "USD" field — this is not currently editable per-plan.</TestStep>
+<TestStep id="admin-createplan-7">Enter a **Price**. **Expect:** required for the plan to be purchasable — check what happens if you leave it blank (see negative cases).</TestStep>
+<TestStep id="admin-createplan-8">With Recurring selected, enter a **Setup fee** (one-time charge on the first invoice only). **Expect:** leaving this blank means no setup fee; a real value should show up as an additional one-time line item on the very first invoice only, not on renewals — verify this by actually subscribing and checking the first vs. second billing cycle if your test window allows it.</TestStep>
+<TestStep id="admin-createplan-9">Fill in **Bundled features** (one per line, e.g. "Patient management" / "AI-powered hair counts"). **Expect:** these are purely display bullets on the public pricing page — confirm they show up there exactly as entered, one bullet per line.</TestStep>
+<TestStep id="admin-createplan-10">Toggle **Custom (hidden from public catalog)** ON. **Expect:** the created plan does NOT appear on the public `/plans` page at all, even though it exists and can presumably still be assigned directly (e.g. via a direct admin action) — confirm it's genuinely hidden, not just visually de-emphasized.</TestStep>
+
+### How to test — Entitlements (this is the part that determines what a purchase actually grants)
+
+<TestStep id="admin-createplan-ent-1">Add an entitlement row with key **Clinic seats** (`CLINIC_SEATS`), type **Count**, scope **Organization**, and a specific quantity (e.g. 3). Create the plan under the `clinic_platform` product. Subscribe to it (via ADMIN-T1's flow) and confirm the resulting organization can have up to exactly that many active clinics — check both the boundary (exactly 3 succeeds) and one over (a 4th clinic is blocked or requires an upgrade).</TestStep>
+<TestStep id="admin-createplan-ent-2">Add an entitlement row with key **Trichoscopy AI analysis** (`TRICHOSCOPY_AI_ANALYSIS`), type **Quota**, scope **Clinic**, with a specific quota quantity and Block mode set to **Hard**. Subscribe, consume the quota via real usage (or check the Usage tab in clinic-web), and confirm access is denied once exhausted — this is the "hard block once exhausted" behavior, distinct from soft/unenforced quotas.</TestStep>
+<TestStep id="admin-createplan-ent-3">On a Quota entitlement, enable **Rollover** and set a **Fixed cap**. Subscribe, don't fully consume the quota in one billing cycle, and confirm unused quota carries into the next cycle up to the fixed cap (not beyond it).</TestStep>
+<TestStep id="admin-createplan-ent-4">Repeat with a **Percent cap** instead of a fixed cap (e.g. 100% = can roll over up to one full cycle's worth). Confirm the cap is computed as a percentage of the quota, not a flat number.</TestStep>
+<TestStep id="admin-createplan-ent-5">Create a plan under the **Selfie Analysis** product (`selfie_analysis`) with an entitlement row for **Selfie embed API** (`SELFIE_EMBED_API`), type **Access** or **Capability** (whichever the form allows for this key), scope Organization. Subscribe to it and confirm an API key actually gets issued to the organization — check the API key tab in clinic-web's Subscription settings.</TestStep>
+<TestStep id="admin-createplan-ent-6">Create or add to a Selfie Analysis plan an entitlement for **Selfie domain slots** (`SELFIE_DOMAIN_SLOTS`), type **Count**, with a specific quantity. Subscribe and confirm the domain allowlist in clinic-web's API key tab shows the correct "N of M domains used" cap matching this quantity.</TestStep>
+<TestStep id="admin-createplan-ent-7">Add an entitlement for **Selfie analysis credits** (`SELFIE_ANALYSIS_CREDITS`), type **Quota**, and confirm this is the value that actually gates real Selfie Analysis usage once purchased (check consumption via real usage if your test environment supports it).</TestStep>
+<TestStep id="admin-createplan-ent-8">Create a plan with **zero entitlement rows** at all. **Expect:** per the form's own helper text, this should be valid — "a plan that grants nothing beyond platform access" — confirm it saves successfully and doesn't error just because the entitlements list is empty.</TestStep>
+<TestStep id="admin-createplan-ent-9">Add multiple entitlement rows to the SAME plan (e.g. Clinic Seats + Trichoscopy AI Analysis together on one Clinic Platform plan). **Expect:** all rows save and all take effect together on a single subscription — one plan can grant several independent entitlements at once.</TestStep>
+
+### Negative / edge cases
+
+<TestStep id="admin-createplan-neg-1">Attempt creation with no gateway adapter enabled. **Expect:** rejected with `GATEWAY_UNAVAILABLE`, and **zero rows** created locally — verify nothing partial got saved, including zero entitlement rows.</TestStep>
+<TestStep id="admin-createplan-neg-2">Attempt creation with a blank display name (price/entitlements filled in otherwise). **Expect:** rejected before any gateway call is attempted.</TestStep>
+<TestStep id="admin-createplan-neg-3">Attempt creation with price left blank or a negative price. **Expect:** confirm what actually happens — check whether this is blocked client-side, rejected server-side, or (if you find it) silently accepted, since this specific case wasn't confirmed while writing this checklist.</TestStep>
+<TestStep id="admin-createplan-neg-4">Add an entitlement row, then remove it via the trash icon before saving. **Expect:** removed row is not submitted at all — confirm the plan saves with one fewer entitlement than you'd expect if you forgot you removed it.</TestStep>
+<TestStep id="admin-createplan-neg-5">If multiple gateways are enabled, simulate one succeeding and a second failing (or check this was covered by the automated test suite if you can't force it manually). **Expect:** the whole operation rolls back — no PlanVersion left with only some gateway refs populated, and no entitlement rows persisted either.</TestStep>
+
+---
+
+## ADMIN-T3: An admin revises an existing plan's price or terms
+
+**As an** admin, **I want to** publish a new price/trial for an existing
+plan, **so that** new subscribers get the new terms while existing
+subscribers keep their old ones.
+
+This is the flow that broke once already — **test it every time something
+in plan management changes**, not just when you've specifically touched
+this code.
+
+### How to test (happy path)
+
+<TestStep id="admin-revise-1">Pick an existing Plan with an ACTIVE PlanVersion. Revise it with a new price (and/or add a trial period). **Expect:** the prior version becomes SUPERSEDED, a new PlanVersion is created ACTIVE, and the gateway call succeeds using the Plan's **current display name** — not a blank/empty name.</TestStep>
+<TestStep id="admin-revise-2">Revise a plan that was previously renamed (via the rename action, not a full revise) but never revised since. **Expect:** the new PlanVersion's gateway object shows the current (renamed) name — confirms rename-then-revise ordering doesn't matter.</TestStep>
+<TestStep id="admin-revise-3">Revise a plan's entitlement rows (change a quota quantity, add a new entitlement key that wasn't there before, remove one). **Expect:** the new version reflects exactly the entitlement rows you set — confirm existing subscribers on the OLD (now superseded) version keep their original entitlements until they renew/re-subscribe onto the new version, not an instant retroactive change.</TestStep>
+
+### Negative / edge cases
+
+<TestStep id="admin-revise-neg-1">Revise a DISABLED/archived plan that has no ACTIVE version. **Expect:** it still works, basing the new version's carried-over terms on the latest version by number, and the new version publishes ACTIVE.</TestStep>
+<TestStep id="admin-revise-neg-2">Try to smuggle identity fields — attempt to change billingShape/billingInterval/currency via revise (if the UI or a direct API call allows sending them). **Expect:** ignored; the new version always carries over the current version's identity fields untouched.</TestStep>
+
+### Known Issues
+
+- **[Fixed 2026-09 — re-verify]** Revising an existing plan sent
+  Razorpay/Stripe a blank `item.name`/`product.name`, because the revise
+  code path never passed the Plan's display name through (only the create
+  path did). Razorpay rejected this outright ("The name field is
+  required"); Stripe would have accepted an empty product name silently,
+  which is arguably worse. Fixed in hairscope-admin (`plan.service.ts`) —
+  re-verify with the happy-path steps above.
+
+---
+
+## ADMIN-T4: An admin renames a plan without changing its price
+
+**As an** admin, **I want to** fix a typo or rebrand a plan's display name,
+**so that** it shows correctly everywhere without touching pricing or
+existing subscribers.
+
+### How to test
+
+<TestStep id="admin-rename-1">Rename a Plan via the dedicated rename action (not revise). **Expect:** local display name updates immediately everywhere it's shown (catalog list, subscriber detail, public pricing).</TestStep>
+<TestStep id="admin-rename-2">Check the corresponding object in the Razorpay/Stripe dashboard (test mode) for a PlanVersion that was NOT revised since the rename. **Expect:** the gateway's own object still shows the OLD name — this is expected/documented behavior (Razorpay/Stripe plans can't be renamed in place), not a bug.</TestStep>
+<TestStep id="admin-rename-neg-1">Attempt a blank rename. **Expect:** rejected with a clear validation error.</TestStep>
+
+---
+
+## ADMIN-T5: An admin disables or re-enables a plan version
+
+**As an** admin, **I want to** retire an old plan without affecting current
+subscribers, and bring one back later if needed.
+
+### How to test
+
+<TestStep id="admin-disable-1">Disable an ACTIVE PlanVersion. **Expect:** status flips to DISABLED, existing Subscriptions on it are completely unaffected (no gateway call made), and it disappears from the public pricing page but still appears in the admin archive view.</TestStep>
+<TestStep id="admin-disable-2">Re-enable a DISABLED version when the plan currently has no other ACTIVE version. **Expect:** succeeds, no gateway call made (the old gateway ref is reused as-is).</TestStep>
+<TestStep id="admin-disable-neg-1">Try to re-enable when another ACTIVE version already exists for the same plan. **Expect:** rejected with a clear message telling you to disable the other one first, or use Revise instead.</TestStep>
+<TestStep id="admin-disable-neg-2">Try to re-enable a version that's ACTIVE or SUPERSEDED (not DISABLED). **Expect:** rejected — enable is only a valid action from DISABLED.</TestStep>
+
+---
+
+## ADMIN-T6: An admin manages subscribers and their subscriptions
+
+**As an** admin, **I want to** look up a subscriber and cancel their
+subscription if needed, **so that** billing stays accurate.
+
+**Route:** `/subscribers/[id]` — the cancel action lives HERE, on the
+Subscriber detail page, not on the Subscription detail page
+(`/subscriptions/[id]`, which is a read-only payments log with no actions
+at all).
+
+**Preconditions:** at least one Subscriber with a mix of ACTIVE, PENDING,
+and CANCELLED subscriptions.
+
+### How to test
+
+<TestStep id="admin-subs-1">Search/filter the subscribers list (`/subscribers`). Open a subscriber. **Expect:** the detail page shows their subscriptions (as cards or a table, toggleable), credentials, and lets you filter subscriptions by status pill.</TestStep>
+<TestStep id="admin-subs-2">Cancel an ACTIVE (or otherwise cancellable-status) subscription. **Expect:** a native browser `confirm()` dialog — not a styled modal — asking to confirm cancelling that plan for this organization, and noting the gateway subscription will be cancelled with local status updating once the gateway confirms. Confirm it.</TestStep>
+<TestStep id="admin-subs-3">**Expect after confirming:** a toast "Cancellation requested. Status will update once the gateway confirms." The subscription's local status does NOT flip immediately — it stays whatever it was until the gateway's own cancellation webhook arrives and flips it to CANCELLED. This is webhook-authoritative by design; don't expect an instant status change on this page.</TestStep>
+<TestStep id="admin-subs-4">Cancel the native confirm dialog instead of accepting it. **Expect:** nothing happens — no API call, no toast, subscription unchanged.</TestStep>
+
+### Negative / edge cases
+
+<TestStep id="admin-subs-neg-1">View a subscriber with zero subscriptions. **Expect:** empty state, not an error.</TestStep>
+<TestStep id="admin-subs-neg-2">Check which subscription statuses actually show a Cancel action at all (governed by `CANCELLABLE_STATUSES`). **Expect:** a subscription that's already CANCELLED (or otherwise non-cancellable) should not show a Cancel button in the first place — confirm the UI hides the action rather than letting you click it and fail.</TestStep>
+<TestStep id="admin-subs-neg-3">Try to cancel a subscription that has no gateway subscription id at all (if you can find/create one in this state). **Expect:** rejected with a clear error, not a crash.</TestStep>
+
+### Known Issues
+
+- **Cancel-at-cycle-end is not reachable from this UI.** The backend
+  endpoint (`POST /admin/subscriptions/:id/cancel`) genuinely supports an
+  `atCycleEnd` flag in its request body — cancelling at the end of the
+  current billing period instead of immediately — but the Subscriber
+  detail page's cancel button always sends an empty body, so this always
+  cancels immediately. There is no toggle/checkbox anywhere in the admin
+  UI to request cycle-end cancellation today. If you need to test the
+  cycle-end path specifically, it requires a direct API call setting
+  `atCycleEnd` to `true` in the request body — confirm with the team
+  whether UI support for this is planned, since right now a real
+  capability exists server-side with no way for staff to actually use it.
+
+---
+
+## ADMIN-T7: Webhook events keep subscription status and history accurate
+
+**As the** platform, **I want to** record every real status transition
+exactly once, **so that** the org's History tab isn't confusing and
+entitlement checks are always correct.
+
+This is a regression check for a real production bug — Razorpay sending
+several lifecycle webhooks for one purchase in quick succession
+(`activated` → `authenticated` → `charged`) used to produce THREE
+`SubscriptionHistory` rows for a single purchase (`ACTIVE → TRIALING →
+ACTIVE`) instead of one.
+
+### How to test
+
+<TestStep id="admin-webhook-1">Trigger a real purchase (or replay the three webhooks in a test/dev environment if you have that tooling) and inspect the resulting subscription's History tab in clinic-web. **Expect:** exactly ONE history row for the purchase, reflecting the actual final status, not one row per webhook received.</TestStep>
+<TestStep id="admin-webhook-2">Confirm the subscription's live status (`Subscription.status`) is correct throughout — it should update on every webhook even when no new history row is written.</TestStep>
+
+### Known Issues
+
+- **[Fixed 2026-09 — re-verify]** History tab could show multiple rows for
+  a single purchase because the old code trusted the event type name over
+  the webhook payload's own status field, and wrote a history row per
+  event received rather than per actual transition. Fixed in
+  hairscope-admin (`webhooks.service.ts` + `subscriptions.repository.ts`)
+  — re-verify with the steps above.
+
+</TestChecklistProvider>

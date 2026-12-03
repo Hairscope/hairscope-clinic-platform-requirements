@@ -1,0 +1,239 @@
+import { TestChecklistProvider, TestStep, TestProgress } from '../../../components/TestChecklist'
+
+# IAM — Registration, Login, Invites, Roles, Permissions
+
+<TestChecklistProvider storageKey="iam">
+<TestProgress total={49} />
+
+> App: **hairscope-clinic-web**. Cross-reference
+> [Requirements → IAM](/internal/requirements/modules/01-iam) for the
+> authoritative acceptance criteria. A few places below note where the
+> actual code currently diverges from that doc — treat those as open
+> questions for the team, not settled bugs, until someone decides which
+> side is right.
+>
+> Reference numbers below (`IAM-T1`, `IAM-T2`, ...) are local to this
+> testing document — not the same numbering as the Requirements docs'
+> `IAM-1`-style IDs, which describe a different thing (acceptance
+> criteria, not test scripts).
+
+There is no public "create a staff account" page for joining an *existing*
+organization — the only ways an individual account is created are (a) an
+admin sending an invite, or (b) the public `/register` self-registration
+flow, which creates a brand-new Organization + Clinic in one go.
+
+---
+
+## IAM-T1: A new business signs up (self-registration)
+
+**As a** prospective customer, **I want to** create my organization and my
+own admin account, **so that** I can start using the platform.
+
+**Route:** `/register`
+
+### How to test (happy path)
+
+<TestStep id="iam-register-1">Step 1: fill first name, last name, email, phone (country auto-detected from browser timezone), and optionally a referrer/barcode code. **Expect:** all fields except referrer are required (client-side validation blocks continuing otherwise).</TestStep>
+<TestStep id="iam-register-2">Step 2: fill organization name, clinic name, clinic address, and timezone (auto-detected, editable searchable select). Submit.</TestStep>
+<TestStep id="iam-register-3">**Expect:** a "Registration Successful — check your email for an invitation link" screen. You are NOT logged in directly — confirm this explicitly, since it's easy to assume auto-login happened.</TestStep>
+<TestStep id="iam-register-4">Follow the invite-accept flow from the email (see the Invite section below) and log in. **Expect:** the resulting staff record has BOTH `OrganizationAdmin` and `ClinicAdmin` roles — check this on `/settings/roles` or the staff's own row.</TestStep>
+
+### Negative / edge cases
+
+<TestStep id="iam-register-neg-1">Enter an invalid/unmatched referral code. **Expect:** registration still SUCCEEDS with an inline warning that the code wasn't valid but the account was created anyway, and that the code can be re-entered later from the org profile. A bad code should never block registration.</TestStep>
+<TestStep id="iam-register-neg-2">Leave a required field blank and try to continue. **Expect:** blocked client-side before any network call.</TestStep>
+<TestStep id="iam-register-neg-3">If you can bypass the client (direct GraphQL call) with a missing required field. **Expect:** the server independently rejects it with `VALIDATION_ERROR` naming the field, and creates zero records — don't rely on the client being the only line of defense.</TestStep>
+
+---
+
+## IAM-T2: An admin invites a staff member
+
+**As an** OrgAdmin/ClinicAdmin, **I want to** invite someone by email with a
+role, **so that** they can access the system without me creating a
+password for them.
+
+**Route:** `/settings/staff` (org-wide) or `/settings/clinic/[clinicId]` →
+Staff tab (clinic-scoped)
+
+**Preconditions:** logged in as a role with `staff:create` permission.
+
+### How to test (happy path)
+
+<TestStep id="iam-invite-1">Click "Invite Staff". Enter an email and select at least one role (required — client blocks submit with zero roles selected). Optionally add first/last name. Submit.</TestStep>
+<TestStep id="iam-invite-2">**Expect:** modal closes, the staff list shows the new row with status "Pending" and the assigned role badges. An email is sent with a link to `/invite/accept?token=...`.</TestStep>
+
+### Negative / edge cases
+
+<TestStep id="iam-invite-neg-1">Submit with no role selected. **Expect:** blocked client-side, no request sent.</TestStep>
+<TestStep id="iam-invite-neg-2">Invite an email that already has an ACTIVE/INACTIVE staff record. **Expect:** rejected — "A user with this email already exists" (`EMAIL_ALREADY_EXISTS`).</TestStep>
+<TestStep id="iam-invite-neg-3">Invite an email that's already PENDING_REGISTRATION (already invited, not yet accepted). **Expect:** rejected — "An invitation has already been sent to this email" (`EMAIL_ALREADY_INVITED`).</TestStep>
+<TestStep id="iam-invite-neg-4">Log in as a role WITHOUT `staff:create` and check the Staff page. **Expect:** the "Invite Staff" button is not rendered at all (hidden, not just disabled).</TestStep>
+
+---
+
+## IAM-T3: An invited person accepts their invite
+
+**As an** invitee, **I want to** set my password from the emailed link,
+**so that** I can log in.
+
+**Route:** `/invite/accept?token=...`
+
+### How to test (happy path)
+
+<TestStep id="iam-accept-1">Open the emailed link with a valid, unused, unexpired token. **Expect:** the page validates the token first, then shows the form with email pre-filled/readonly.</TestStep>
+<TestStep id="iam-accept-2">Set a password meeting the policy (see the Password Policy section below) and confirm it. Submit.</TestStep>
+<TestStep id="iam-accept-3">**Expect:** you land logged in on the dashboard (`/`). The staff record's status moves from PENDING_REGISTRATION to ACTIVE.</TestStep>
+
+### Negative / edge cases
+
+<TestStep id="iam-accept-neg-1">Open `/invite/accept` with no token in the URL at all. **Expect:** an immediate "Invalid Token" state — no network call is even made.</TestStep>
+<TestStep id="iam-accept-neg-2">Use an expired token. **Expect:** rejected. Note: the current UI shows the SAME generic message for expired, revoked, and already-used tokens ("Your token is invalid or has expired... please use the forget password to set your new password") even though the backend returns distinct error codes for each — don't expect differentiated copy between these three cases today.</TestStep>
+<TestStep id="iam-accept-neg-3">Use an already-used token (password already set once). **Expect:** same generic rejection message as above.</TestStep>
+<TestStep id="iam-accept-neg-4">Enter a password that doesn't meet the policy. **Expect:** blocked client-side with the live checklist of requirements.</TestStep>
+<TestStep id="iam-accept-neg-5">Enter mismatched password/confirm-password. **Expect:** "Passwords do not match".</TestStep>
+
+### Known Issues
+
+- Backend `resendInvite` and `cancelInvite` mutations exist and are fully
+  wired, but there is currently **no frontend UI** exposing them anywhere
+  in the Staff table or invite modal — testable only via a direct GraphQL
+  call today. Confirm with the team whether frontend UI for these is
+  planned before writing this up as a missing feature vs. intentionally
+  API-only for now.
+- Invite-accept and reset-password show identical copy for
+  expired/revoked/already-used tokens despite the backend having distinct
+  codes for each (see negative case above) — worth a product decision on
+  whether differentiated messaging is worth adding.
+
+---
+
+## IAM-T4: A staff member logs in
+
+**As a** staff member, **I want to** log in with my email and password.
+
+**Route:** `/login`
+
+### How to test (happy path)
+
+<TestStep id="iam-login-1">Enter a valid email and password for an ACTIVE account. Submit. **Expect:** logged in, redirected to the `?redirect=` target if present, otherwise `/`.</TestStep>
+
+### Negative / edge cases
+
+<TestStep id="iam-login-neg-1">Enter a wrong password for a real account. **Expect:** "Invalid email or password."</TestStep>
+<TestStep id="iam-login-neg-2">Enter an email that doesn't exist at all. **Expect:** the exact SAME message as the wrong-password case ("Invalid email or password.") — this is deliberate, to prevent attackers from learning which emails have accounts. Confirm you genuinely cannot tell the two cases apart from the UI.</TestStep>
+<TestStep id="iam-login-neg-3">Log in to a deactivated (INACTIVE) account. **Expect:** a DIFFERENT, specific message: "Your account has been deactivated. Contact your administrator."</TestStep>
+<TestStep id="iam-login-neg-4">Log in to a PENDING_REGISTRATION account (invited but never accepted) directly via the login form (not the invite link). **Expect:** "Your account hasn't been activated yet. Please use your invite link."</TestStep>
+
+---
+
+## IAM-T5: A staff member's session stays alive across normal use, and recovers safely from a real edge case
+
+**As a** logged-in staff member, **I want to** keep working without being
+randomly logged out, **so that** the app feels reliable.
+
+This section is a regression check for two real bugs found in production
+testing.
+
+### How to test
+
+<TestStep id="iam-session-1">Log in, then leave a tab idle for longer than the access token's configured expiry (check `JWT_ACCESS_EXPIRY` in the relevant `.env` — commonly 15 minutes in local dev). Come back and interact with the page. **Expect:** the session refreshes transparently and the page keeps working — NOT an unexpected logout or a "Session has been revoked" error.</TestStep>
+<TestStep id="iam-session-2">Repeat with two tabs of the app open to the same logged-in session, both idle past expiry, then interact with both around the same time. **Expect:** same as above — no forced logout on either tab, and no session gets flagged as a security incident for what is normal, non-malicious use.</TestStep>
+<TestStep id="iam-session-3">Genuinely reuse an OLD refresh token after it's already been rotated (e.g. capture it via devtools, let a normal refresh happen, then manually replay the old one). **Expect:** THIS should revoke the session and log a `SECURITY_TOKEN_REUSE` audit event — confirms the fix didn't accidentally disable real theft detection while fixing the false-positive case above.</TestStep>
+<TestStep id="iam-session-4">Log out. **Expect:** only the current device's session is revoked. Log in on a second browser/device first, then log out on the first — confirm the second device is still logged in and working.</TestStep>
+<TestStep id="iam-session-5">Reset your password (see below) while logged in on a second device too. **Expect:** the password reset revokes ALL sessions — the second device gets logged out on its next request.</TestStep>
+
+### Known Issues
+
+- **[Fixed 2026-09 — re-verify]** Two ordinary requests hitting an expired
+  access token around the same moment (no attack, no multiple tabs
+  required — e.g. the `me` query and a page query on one page load) could
+  cause the request that lost the refresh-token rotation race to be
+  flagged as token theft, revoking the whole session. Fixed in
+  hairscope-backend (atomic conditional rotation in
+  `auth-session.repository.ts` / `auth.service.ts`) with a matching
+  frontend retry-once in hairscope-clinic-web's `apollo-client.ts` — this
+  is exactly what steps 1 and 2 above are re-verifying.
+
+---
+
+## IAM-T6: A staff member resets a forgotten password
+
+**Route:** `/forgot-password` then `/reset-password?token=...`
+
+### How to test (happy path)
+
+<TestStep id="iam-reset-1">On `/forgot-password`, enter your email and submit. **Expect:** "Check your email — if an account exists for `{email}`, we've sent a password reset link" — shown regardless of whether the email actually has an account.</TestStep>
+<TestStep id="iam-reset-2">Open the emailed reset link, set a new password meeting the policy, confirm it, submit. **Expect:** logged in, redirected to `/`, and (per the session story above) all other active sessions for this account are revoked.</TestStep>
+
+### Negative / edge cases
+
+<TestStep id="iam-reset-neg-1">Request a password reset for an email that has NO account. **Expect:** the exact same success message as a real account — no way to distinguish which is which from timing or content.</TestStep>
+<TestStep id="iam-reset-neg-2">Request a reset for the same email 4 times within an hour. **Expect:** the 4th request is rejected with "Too many requests. Please wait before trying again." — confirm this triggers on the 4th attempt specifically (limit is 3 per hour).</TestStep>
+<TestStep id="iam-reset-neg-3">Visit `/reset-password` with no token in the URL. **Expect:** "Invalid Reset Link" immediately, no network call.</TestStep>
+<TestStep id="iam-reset-neg-4">Use an expired reset token. **Expect:** rejected — but note the specific wording may not distinguish "expired" from "already used" cleanly (see Known Issues); the important thing is it's rejected, not which exact copy shows.</TestStep>
+
+### Known Issues
+
+- The frontend's error-message mapping checks for `TOKEN_EXPIRED` /
+  `TOKEN_ALREADY_USED` codes that don't appear to match what the backend's
+  `ResetTokenExpiredError` actually emits (a single `RESET_TOKEN_EXPIRED`
+  code for both expired and already-used tokens). If you test the
+  "already used" case specifically and the message looks generic/wrong
+  rather than a tailored "already used" message, that's this — worth a
+  direct bug report rather than treating it as expected.
+
+---
+
+## IAM-T7: An admin deactivates or reactivates a staff member
+
+**Route:** `/settings/staff` or clinic-scoped Staff tab
+
+### How to test (happy path)
+
+<TestStep id="iam-deactivate-1">Click the status toggle on a staff row. Confirm in the dialog. **Expect:** staff becomes INACTIVE, all their sessions are revoked, the toggle updates.</TestStep>
+<TestStep id="iam-deactivate-2">Reactivate an INACTIVE staff member. **Expect:** a single click on the toggle — no confirmation dialog — flips them back to ACTIVE immediately.</TestStep>
+
+### Negative / edge cases
+
+<TestStep id="iam-deactivate-neg-1">Attempt to deactivate the ONLY active ClinicAdmin/OrgAdmin in a clinic. **Expect:** rejected with a message about being the last active admin — you must assign another admin first.</TestStep>
+<TestStep id="iam-deactivate-neg-2">Attempt to deactivate a staff member who still has assigned patients/leads/appointments. **Expect:** rejected with a message about unresolved assigned records needing reassignment first. Note: as of this writing there is no reassignment picker anywhere in this dialog or flow — if you hit this, you're at a dead end in the UI today; check with the team whether a reassignment flow exists elsewhere before reporting this as a hard blocker bug.</TestStep>
+<TestStep id="iam-deactivate-neg-3">Check the status toggle on a row that's still PENDING_REGISTRATION (invited, not accepted). **Expect:** the toggle is disabled — you can't deactivate/reactivate a pending invite from this control.</TestStep>
+
+---
+
+## IAM-T8: An admin manages roles and permissions
+
+**Route:** `/settings/roles`
+
+**Preconditions:** logged in with `staff:view` (to see the page) and
+`staff:manage` (to create/edit roles).
+
+### How to test (happy path)
+
+<TestStep id="iam-roles-1">Open the roles page. **Expect:** a two-pane layout — role list on the left, editor on the right. Select a role to load its permission matrix.</TestStep>
+<TestStep id="iam-roles-2">Create a new custom role, grant it a couple of module+action permissions, save. **Expect:** it appears in the list and can be assigned to staff.</TestStep>
+<TestStep id="iam-roles-3">Assign a staff member TWO roles with non-overlapping permissions (e.g. one grants `patients:view`, the other `leads:view`). **Expect:** the staff member can access both areas — permissions are additive across roles.</TestStep>
+<TestStep id="iam-roles-4">Delete a custom role that has staff currently assigned to it. **Expect:** a warning showing how many staff are affected (and up to 50 names) before you confirm; after deleting, those staff members simply lose that role from their assignment (they are not deactivated or otherwise affected) — confirm this explicitly.</TestStep>
+
+### Negative / edge cases
+
+<TestStep id="iam-roles-neg-1">Try to delete the built-in `OrganizationAdmin` or `ClinicAdmin` role. **Expect:** rejected — these are not deletable.</TestStep>
+<TestStep id="iam-roles-neg-2">Look at the permission matrix for a checkbox that should always be blocked regardless of who's editing (e.g. `delete` on several core modules, `create` on `organization`). **Expect:** rendered visibly but disabled/grayed — not hidden, and not togglable even via keyboard.</TestStep>
+<TestStep id="iam-roles-neg-3">Navigate directly to `/settings/roles` (typing the URL, not clicking through nav) as a role that lacks `staff:view`. **Expect:** a proper "Access Denied" screen with an explanation and a link back to the dashboard — not a broken page, blank screen, or silent redirect.</TestStep>
+
+### Known Issues
+
+- The requirements doc lists permission actions as `{view, create, edit,
+  delete}`; the actual matrix has a 5th action, `manage`, which is used
+  for some genuinely distinct capabilities (e.g. staff availability
+  editing is gated on `manage`, not `edit`). Not a bug, but write your
+  test expectations against the real 5 actions, not the doc's 4.
+- The seeded `OrganizationAdmin` role currently appears to have full
+  `billing`/`catalog` permissions, which conflicts with the requirements
+  doc's statement that OrgAdmins should NOT have access to
+  Billing/Catalog in any clinic. Worth confirming with the team whether
+  the seed data or the requirement is the one that's wrong — test
+  logging in as OrgAdmin and checking whether `/billing` and `/catalog`
+  are actually reachable/functional as a way to settle this.
+
+</TestChecklistProvider>

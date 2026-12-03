@@ -1,0 +1,132 @@
+import { TestChecklistProvider, TestStep, TestProgress } from '../../../components/TestChecklist'
+
+# Organization & Clinics
+
+<TestChecklistProvider storageKey="organization-clinics">
+<TestProgress total={29} />
+
+> App: **hairscope-clinic-web**. Cross-reference
+> [Requirements → Organization](/internal/requirements/modules/02-organization)
+> for authoritative acceptance criteria. Note up front: the requirements doc
+> names the currency policy enum `ENFORCE_SINGLE_CURRENCY`/
+> `ALLOW_CLINIC_CURRENCY` — the actual code uses `STRICT`/`FLEXIBLE`. Use the
+> real values below.
+>
+> Reference numbers below (`ORG-T1`, `ORG-T2`, ...) are local to this
+> testing document — not the Requirements docs' own numbering.
+
+---
+
+## ORG-T1: An OrgAdmin configures organization-wide settings
+
+**Route:** `/settings/organization` (four tabs: General, Clinics, Treatment
+Data, Terms & Conditions) — the whole page is gated on `organization:edit`.
+
+### How to test (happy path)
+
+<TestStep id="org-settings-1">General tab, Details card: edit name/email/phone/website, upload a logo. Save. **Expect:** saved independently of the other cards on the page (each card has its own Save button).</TestStep>
+<TestStep id="org-settings-2">General tab, Billing Address card: fill address/city/state/country/postal code. Save.</TestStep>
+<TestStep id="org-settings-3">General tab, Settings card: set currency and timezone. **Expect:** currency is a fixed list (not a full ISO list) — confirm the value you need is actually in the dropdown before assuming it's missing due to a bug.</TestStep>
+<TestStep id="org-settings-4">Toggle "Currency Enforcement" ON (STRICT). Toggle "Record Visibility" ON (ORGANIZATION_WIDE). Each toggle shows its current value as text under the label — confirm it updates immediately after toggling and saving.</TestStep>
+
+### Negative / edge cases
+
+<TestStep id="org-settings-neg-1">Log in as a role with `organization:view` but not `organization:edit` (if one exists) and visit `/settings/organization`. **Expect (current behavior):** a blank content area, not a proper "Access Denied" message — this is inconsistent with how `/settings/staff` and `/settings/roles` handle the same situation (they show a real Access Denied screen). Confirm this is what you actually see; if it's since been made consistent, update this note.</TestStep>
+
+---
+
+## ORG-T2: Currency enforcement actually constrains clinic currency
+
+**As an** OrgAdmin, **I want to** force every clinic in my org to bill in
+the same currency, **so that** reporting stays consistent.
+
+### How to test (happy path)
+
+<TestStep id="org-currency-1">Set org currency enforcement to STRICT with org currency = USD. Open a clinic's profile (General tab) as a ClinicAdmin. **Expect:** the currency field is shown as a disabled/locked display with helper text explaining it's enforced by the organization — not an editable dropdown.</TestStep>
+<TestStep id="org-currency-2">Toggle the org policy back to FLEXIBLE. Re-open the same clinic profile. **Expect:** the currency field becomes an editable select again.</TestStep>
+
+### Negative / edge cases
+
+<TestStep id="org-currency-neg-1">With STRICT active, attempt to change a clinic's currency to something different via a direct API call (bypassing the locked UI). **Expect:** rejected server-side with a clear "clinic currency must match the organization currency" error — this is defense-in-depth behind the UI lock, confirm it actually holds even when the UI is bypassed.</TestStep>
+
+---
+
+## ORG-T3: An OrgAdmin manages clinics from the Clinics tab
+
+**Route:** `/settings/organization` → Clinics tab
+
+### How to test (happy path)
+
+<TestStep id="org-clinics-1">View the clinics table (name, email, phone, city, country, timezone, status). Click "Add Clinic". **Expect:** a create-clinic modal opens; on success the new clinic appears in the table.</TestStep>
+<TestStep id="org-clinics-2">Click a clinic row. **Expect:** navigates to that clinic's own profile page.</TestStep>
+<TestStep id="org-clinics-3">Toggle a clinic to Inactive (with at least 2 active clinics existing). **Expect:** a confirmation dialog warns that staff assigned to it will lose access; confirming deactivates it.</TestStep>
+<TestStep id="org-clinics-4">Toggle an inactive clinic back to Active. **Expect:** happens immediately with no confirmation dialog.</TestStep>
+
+### Negative / edge cases
+
+<TestStep id="org-clinics-neg-1">Try to deactivate the LAST remaining active clinic in the org. **Expect:** the confirm button in the dialog is disabled with an inline warning BEFORE you can even submit — you should not be able to trigger a backend rejection through this path, the UI stops you first.</TestStep>
+
+---
+
+## ORG-T4: A ClinicAdmin (or OrgAdmin) manages one clinic's profile
+
+**Route:** `/settings/clinic/[clinicId]` (four tabs: General, Working Hours,
+Terms & Conditions, Staff)
+
+### How to test (happy path)
+
+<TestStep id="org-clinic-1">General tab: edit name/email/phone/website/logo, full address, timezone, language. Save.</TestStep>
+<TestStep id="org-clinic-2">Working Hours tab: set each day's hours in `WorkingHoursEditor`. **Expect:** Save button stays disabled until you've actually changed something, and is blocked with a toast if any day has an invalid start/end time.</TestStep>
+<TestStep id="org-clinic-3">Add a one-off closure (e.g. a specific date, "Recurring Annually" toggle OFF) with a reason. Save. **Expect:** appears in the closures list without a recurring badge.</TestStep>
+<TestStep id="org-clinic-4">Add a recurring closure (toggle ON — this means "repeats every year on this date", e.g. a fixed holiday, NOT a weekly pattern). **Expect:** appears with a recurring badge.</TestStep>
+<TestStep id="org-clinic-5">Delete a closure. **Expect:** a native browser confirm dialog appears (not a styled modal) — confirm it actually deletes on OK.</TestStep>
+
+### Negative / edge cases
+
+<TestStep id="org-clinic-neg-1">Cancel the native browser confirm when deleting a closure. **Expect:** nothing is deleted.</TestStep>
+<TestStep id="org-clinic-neg-2">As an OrgAdmin, open a clinic that is NOT your own "home" clinic and try to edit Working Hours or Terms. **Expect (per requirements):** should be editable, since OrgAdmins are meant to manage any clinic. **Verify this specifically** — the page may currently treat "not your home clinic" as read-only regardless of your actual OrgAdmin role, which would contradict the requirement. If Working Hours/Terms are locked here, report it as a likely bug rather than assuming it's intentional.</TestStep>
+<TestStep id="org-clinic-neg-3">With organization-wide Terms & Conditions enforcement active, open a clinic's own Terms tab as a ClinicAdmin. **Expect:** the clinic's terms tab reflects the org's content and editing is disabled — confirm you cannot override the org-wide terms from here.</TestStep>
+
+---
+
+## ORG-T5: An admin manages staff within one clinic
+
+**Route:** `/settings/clinic/[clinicId]` → Staff tab
+
+### How to test
+
+<TestStep id="org-clinicstaff-1">Invite, view, deactivate/reactivate staff scoped to this specific clinic. **Expect:** identical behavior to the org-wide `/settings/staff` page, just filtered to this clinic — see the IAM page for detailed invite/deactivate test steps, this is the same flow.</TestStep>
+<TestStep id="org-clinicstaff-2">Click a staff row. **Expect:** navigates to that staff member's own detail page under this clinic.</TestStep>
+
+---
+
+## ORG-T6: An admin sets staff availability schedules
+
+**Route:** `/settings/availability`
+
+**Preconditions:** logged in with `staff:manage` permission (note: not
+`staff:edit` — specifically `manage`).
+
+### How to test (happy path)
+
+<TestStep id="org-availability-1">Open the page — it defaults to your own schedule. Switch the staff picker to another staff member in your clinic (ClinicAdmins can do this for anyone in-clinic).</TestStep>
+<TestStep id="org-availability-2">Set day-by-day available/unavailable toggles and start/end times. Save (button is gated behind detecting actual changes).</TestStep>
+<TestStep id="org-availability-3">Set a staff member "available" on a day the clinic itself is marked closed (per its Working Hours), and vice versa. **Expect:** these are independent — the platform should allow this combination even though it's an unusual real-world schedule; staff availability and clinic hours are not meant to constrain each other.</TestStep>
+
+### Negative / edge cases
+
+<TestStep id="org-availability-neg-1">Set a day's start time later than or equal to its end time. **Expect:** rejected — confirm whether this is caught client-side (immediately, before save) or only server-side (after clicking Save) so you know what a tester should expect to see.</TestStep>
+<TestStep id="org-availability-neg-2">Log in as a role without `staff:manage` and visit `/settings/availability` directly. **Expect (current behavior):** a blank page rather than an Access Denied screen — same inconsistency noted on the Organization Settings page above.</TestStep>
+
+---
+
+## ORG-T7: Working across multiple clinics as an OrgAdmin
+
+**As an** OrgAdmin of a multi-clinic organization, **I want to** see and
+manage more than one clinic without switching accounts.
+
+### How to test
+
+<TestStep id="org-multi-1">As an OrgAdmin, navigate to a second clinic via `/settings/organization` → Clinics tab → click a different clinic's row. **Expect:** there is no global clinic switcher in the top nav/sidebar today — this per-clinic navigation via Settings IS the current intended pattern, not a missing feature. Confirm you can still reach and manage every clinic this way.</TestStep>
+
+</TestChecklistProvider>

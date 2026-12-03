@@ -4,4 +4,5 @@ export default {
   designs: 'Designs',
   implementations: 'Implementations',
   tasks: 'Tasks',
+  testing: 'Manual Testing',
 }

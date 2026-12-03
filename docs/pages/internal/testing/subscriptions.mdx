@@ -1,0 +1,112 @@
+import { TestChecklistProvider, TestStep, TestProgress } from '../../../components/TestChecklist'
+
+# Subscriptions
+
+<TestChecklistProvider storageKey="subscriptions">
+<TestProgress total={19} />
+
+> App: **hairscope-clinic-web** — this page covers the org-facing
+> Subscription settings screen (`/settings/subscription`). For the
+> staff-only plan/pricing management side (creating plans, revising them,
+> managing subscribers directly), see the separate
+> [Hairscope Admin](/internal/testing/hairscope-admin) page — that's a
+> different app with a different audience.
+>
+> Reference numbers below (`SUB-T1`, `SUB-T2`, ...) are local to this
+> testing document — not the same numbering as the Hairscope Admin page's
+> `ADMIN-Tn` IDs or the Requirements docs.
+
+**Preconditions:** logged in to hairscope-clinic-web. Test once as OrgAdmin
+(has `organization:edit`) and once as a role without it.
+
+---
+
+## SUB-T1: Access control on the Subscription page
+
+**Route:** `/settings/subscription` — five tabs: Current subscriptions,
+Usage, API key, History, Referral Codes.
+
+<TestStep id="sub-access-1">Log in as a role WITHOUT `organization:edit` and navigate here. **Expect:** blocked by the permission gate — confirm what you actually see (a proper message, or a blank page; this has been inconsistent elsewhere in the app, worth checking here specifically too).</TestStep>
+<TestStep id="sub-access-2">Log in as OrgAdmin. **Expect:** all five tabs render, each fetching its own data only once its tab is opened (not all five loading up front).</TestStep>
+
+---
+
+## SUB-T2: Reviewing current subscriptions and usage
+
+### How to test (happy path)
+
+<TestStep id="sub-current-1">Open "Current subscriptions" with at least one ACTIVE and one TRIALING subscription present. **Expect:** both statuses render with visually distinct badges; price/interval/quantity shown per subscription.</TestStep>
+<TestStep id="sub-usage-1">Open "Usage" for an org that's partially consumed a metered entitlement. **Expect:** the balance and "remaining" label match the entitlement type correctly (a quota-style entitlement should read differently from a fixed-count one).</TestStep>
+<TestStep id="sub-usage-2">Check a meter that's gone OVER its allowance. **Expect:** shown clearly as "N over" — not a bare negative number with no context.</TestStep>
+
+### Negative / edge cases
+
+<TestStep id="sub-current-neg-1">View "Current subscriptions" for an org with zero subscriptions. **Expect:** a real empty state, not a blank panel or an error.</TestStep>
+<TestStep id="sub-current-neg-2">View a subscription that's CANCELLED or PAST_DUE. **Expect:** the status badge reflects this accurately — it should never silently render as ACTIVE.</TestStep>
+
+---
+
+## SUB-T3: Managing the API key and domain allowlist
+
+**Tab:** API key
+
+### How to test (happy path)
+
+<TestStep id="sub-apikey-1">Open the API key tab for an org with an active Selfie Analysis subscription. **Expect:** the key renders with a copy-to-clipboard control, plus a domain allowlist section.</TestStep>
+<TestStep id="sub-apikey-2">Add a domain to the allowlist while below the purchased cap. **Expect:** succeeds, the "N of M domains used" counter increments.</TestStep>
+
+### Negative / edge cases
+
+<TestStep id="sub-apikey-neg-1">Open the API key tab for an org with NO Selfie Analysis subscription at all. **Expect:** a clear "no API key yet" empty state — not an error trying to fetch a key that doesn't exist.</TestStep>
+<TestStep id="sub-apikey-neg-2">Try to add a domain while already AT the purchased cap. **Expect:** blocked with a clear message, not a silent failure or a miscounted total.</TestStep>
+
+---
+
+## SUB-T4: Reviewing subscription history
+
+**Tab:** History
+
+This is a regression check for a real production bug — see Known Issues.
+
+### How to test (happy path)
+
+<TestStep id="sub-history-1">Open History for a subscription that has received multiple real status-change webhooks in quick succession from the payment gateway (e.g. activated/authenticated/charged all landing within moments of each other). **Expect:** exactly ONE history row for that purchase, reflecting the actual final status — NOT one row per webhook received.</TestStep>
+<TestStep id="sub-history-2">Filter by each status bucket (All/Active/Pending/Cancelled). **Expect:** the pill counts don't shift as you filter or paginate; filtered rows genuinely match the selected bucket.</TestStep>
+
+### Negative / edge cases
+
+<TestStep id="sub-history-neg-1">Open History for a subscription created moments ago with no events yet. **Expect:** an empty state, not an error.</TestStep>
+
+### Known Issues
+
+- **[Fixed 2026-09 — re-verify]** History could show multiple rows for a
+  single purchase because the platform used to trust the payment gateway's
+  event-type name over the actual status in the webhook payload, writing
+  a history row per webhook received rather than per real transition.
+  Fixed in hairscope-admin — re-verify with the happy-path step above.
+
+---
+
+## SUB-T5: Applying and reviewing a referral code
+
+**Tab:** Referral Codes
+
+### How to test (happy path)
+
+<TestStep id="sub-referral-1">Open "Add Referral Code", enter a valid, unused code. **Expect:** validated and applied; a new card appears grouped by CODE (not one card per individual product row) even if the code covers multiple products.</TestStep>
+<TestStep id="sub-referral-2">Apply a code that's valid for multiple products, where one has already been purchased and one hasn't. **Expect:** the single card for that code shows BOTH an "Available" badge and a "Used" badge at once, with the right products listed under "Valid for" vs "Used for" respectively.</TestStep>
+<TestStep id="sub-referral-3">Check every date shown on this tab (Added on, Used on). **Expect:** rendered in the platform's one fixed date format (e.g. "11 Sept, 2026") — never your browser's own locale format.</TestStep>
+<TestStep id="sub-referral-4">Open your browser devtools console while viewing a referral code card. **Expect:** no hydration warning about invalid HTML nesting.</TestStep>
+
+### Negative / edge cases
+
+<TestStep id="sub-referral-neg-1">Enter an invalid or already-used code. **Expect:** a clear rejection message, not a generic error.</TestStep>
+
+### Known Issues
+
+- **[Fixed 2026-09 — re-verify]** A referral code card rendered a heading
+  element nested inside a paragraph element, which is invalid HTML and
+  caused a hydration warning in the browser console. Fixed in
+  hairscope-clinic-web — re-verify with the devtools check above.
+
+</TestChecklistProvider>

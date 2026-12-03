@@ -1,0 +1,102 @@
+
+# Manual Testing
+
+> Manual QA checklists, one page per module/surface, covering every real page
+> and flow — happy path AND negative/edge cases. This is a living document:
+> update the relevant page whenever a flow changes, and log anything found
+> while testing in that page's **Known Issues** section, whether or not it's
+> fixed yet.
+
+---
+
+## Why this exists
+
+Requirements/Designs/Implementations describe what the system is supposed to
+do. This section is different: it's a step-by-step script a human follows
+while actually clicking through the product, structured so nothing gets
+missed and so negative cases (wrong role, empty state, invalid input,
+expired session, concurrent edits, network failure) get exercised
+deliberately instead of only whatever the happy path stumbles into.
+
+Two real bugs found this way, before this document existed, are part of the
+reason it exists now:
+- Revising an existing subscription plan silently sent a blank name to the
+  payment gateway, because the "create a new plan" and "revise an existing
+  plan" code paths diverged and only one of them was ever manually
+  re-tested after a change.
+- Leaving a browser tab open past the access-token's expiry could log a user
+  out entirely and flag their session as a security incident, because two
+  ordinary requests (not an attack) raced each other during token refresh.
+
+Neither was caught by the automated test suite. A scripted manual pass
+that explicitly includes "revise an existing X" and "come back after the
+token has expired" as checklist items would have caught both immediately.
+
+## How to use a page
+
+Each page is a **script**, not a summary — follow it top to bottom against a
+real environment (state which one: local / dev / staging), tick the checkbox
+next to each step as you go, and read the expected result before deciding
+pass/fail. Every checkbox is **saved only in your browser** (localStorage) —
+nothing is submitted anywhere, so open the page in one tab and do the actual
+testing in another; your progress won't disappear on reload, and a "Reset
+this page" button is available if you want to start a fresh pass.
+
+Each flow section has:
+
+1. **Preconditions** — the role, data, and environment state you need before
+   starting (e.g. "logged in as OrgAdmin", "at least one ACTIVE plan
+   version exists").
+2. **Happy path** — numbered, checkable steps with the expected result after
+   each one.
+3. **Negative / edge cases** — its own checkable list, covering things like:
+   - Wrong role / insufficient permission attempting the action
+   - Empty state (list has zero items, first-time setup)
+   - Invalid input (blank required field, out-of-range value, duplicate key)
+   - Boundary conditions (exactly at a limit, one over a limit)
+   - Expired/revoked session mid-flow
+   - Concurrent edit / stale data (two tabs, two users)
+   - Network/backend failure (gateway down, timeout) and what the user sees
+   - Browser refresh or back-button mid-flow
+4. **Known Issues** — anything found while running this page that isn't
+   fixed yet, with a link to the tracking issue/PR once one exists. Move an
+   entry out once it's fixed and re-verified — don't just delete it, note
+   the fix and the date it was re-verified clean.
+
+Some pages also have a **Spec vs. actual behavior** note where testing
+surfaced a real gap between what the Requirements doc says and what the
+code currently does. Treat those as things to confirm with the team (bug,
+or doc is stale?) — not as either "expected" or "broken" until someone
+decides which.
+
+## Adding a new page
+
+Wrap the page's content in `TestChecklistProvider` (see
+`docs/components/TestChecklist.tsx`) with a unique `storageKey`, and use
+`TestStep` for every checkable line. Cross-reference the matching
+[Requirements](/internal/requirements/modules) module for the domain
+vocabulary (statuses, enums, field meanings) rather than restating it here —
+this document is about *how to click through it*, not *what the fields
+mean*.
+
+## Page order
+
+Pages are ordered the way a real user moves through the product — an org
+signs up, sets up its team and clinics, builds its catalog, then runs leads
+through to booked appointments, patient sessions, signed treatment plans,
+and finally billing/subscription management. **Hairscope Admin** is listed
+first but is a separate internal tool (staff-only, not org-facing) — test it
+independently.
+
+| # | Page | Status |
+|---|---|---|
+| — | [Hairscope Admin](/internal/testing/hairscope-admin) (admin-user only) | Drafted |
+| 1 | [IAM](/internal/testing/iam) — registration, login, invites, roles, permissions | Drafted |
+| 2 | [Organization & Clinics](/internal/testing/organization-clinics) | Drafted |
+| 3 | [Catalogs & Protocols](/internal/testing/catalogs-protocols) | Drafted |
+| 4 | [Leads](/internal/testing/leads) | Drafted — **feature branch, not in `dev` yet** |
+| 5 | [Appointments](/internal/testing/appointments) | Drafted — **not implemented in `dev` at all yet** |
+| 6 | [Patients & Sessions](/internal/testing/patients-sessions) | Drafted |
+| 7 | [Treatment Plans & Prescriptions](/internal/testing/treatment-plans) | Drafted |
+| 8 | [Subscriptions](/internal/testing/subscriptions) | Drafted |
+| 9 | [Billing](/internal/testing/billing) | Pending — not written yet |

@@ -1,0 +1,189 @@
+import { TestChecklistProvider, TestStep, TestProgress } from '../../../components/TestChecklist'
+
+# Patients & Sessions (analysis, reports, documents)
+
+<TestChecklistProvider storageKey="patients-sessions">
+<TestProgress total={48} />
+
+> App: **hairscope-clinic-web**. Cross-reference
+> [Requirements → Patients](/internal/requirements/modules/03-patients) and
+> [Requirements → Sessions](/internal/requirements/modules/04-sessions).
+> Several real spec-vs-actual mismatches were found while researching this
+> page — they're called out inline as **Spec vs. actual** notes. These are
+> open questions for the team (is the doc stale, or is the code missing a
+> check?), not settled either way.
+>
+> Reference numbers below (`PS-T1`, `PS-T2`, ...) are local to this testing
+> document — not the Requirements docs' own numbering.
+
+---
+
+## PS-T1: A staff member creates a patient profile
+
+**Route:** `/patients` → "Add Patient"
+
+### How to test (happy path)
+
+<TestStep id="pat-create-1">Fill required fields: first name, last name, email, gender assigned at birth. Optionally: date of birth, phone, external patient ID. Submit.</TestStep>
+<TestStep id="pat-create-2">**Expect:** patient created and appears in the list. If date of birth was provided, age is computed automatically from it — even if you also typed something into an age field, the computed value wins.</TestStep>
+
+### Negative / edge cases
+
+<TestStep id="pat-create-neg-1">Create a second patient in the SAME clinic with the same email as an existing one. **Expect:** rejected — "A patient with this email already exists".</TestStep>
+<TestStep id="pat-create-neg-2">Same, but with a duplicate phone number instead of email. **Expect:** rejected with the phone-specific duplicate error.</TestStep>
+<TestStep id="pat-create-neg-3">Create a patient in a DIFFERENT clinic using the same email as a patient that already exists in another clinic. **Expect per requirements:** should succeed as a fully independent patient — the platform should NOT automatically link the two records. **Spec vs. actual — verify carefully:** the current code appears to reuse an existing cross-clinic identity match automatically when creating this way. If you have any way to check (e.g. ask engineering to peek at the resulting record's internal linking field), confirm whether the two patients ended up silently linked. This has real privacy implications if true — treat a positive finding here as a priority bug, not just a checklist note.</TestStep>
+<TestStep id="pat-create-neg-4">Leave a required field blank and submit. **Expect:** blocked with a clear validation message.</TestStep>
+
+---
+
+## PS-T2: A staff member permanently erases a patient's PII (GDPR)
+
+### How to test
+
+<TestStep id="pat-erase-1">Trigger the GDPR erasure action for a patient WITHOUT the required confirmation flag/checkbox set. **Expect:** rejected — confirmation is explicitly required, not implied by clicking a button once.</TestStep>
+<TestStep id="pat-erase-2">Confirm properly. **Expect:** name/email/phone/DOB/age/external ID are all anonymized (name becomes a placeholder, email becomes a generated non-reachable address). The patient record itself still exists (marked erased) rather than being deleted outright.</TestStep>
+<TestStep id="pat-erase-3">Check the patient's existing sessions, reports, and treatment plans after erasure. **Expect:** these are NOT cascaded/erased — only the Patient document's own PII fields change. If your org's data-retention policy expects session data to also be scrubbed, confirm that's a deliberate design choice (clinical/audit records outliving the PII erasure) before treating this as a bug.</TestStep>
+
+---
+
+## PS-T3: A staff member manages a patient's medical documents
+
+**Route:** `/patients/[id]` → Documents tab
+
+### How to test (happy path)
+
+<TestStep id="pat-docs-1">Click "Add Document" (requires `patients:edit`). Upload a file with a title and optional description. **Expect:** appears as a card in the document grid.</TestStep>
+<TestStep id="pat-docs-2">Click the card. **Expect:** opens a viewer modal — images render inline, PDFs render in an embedded frame, anything else shows a Download fallback button that opens in a new tab.</TestStep>
+<TestStep id="pat-docs-3">Delete a document (trash icon on the card) → confirm via the native browser dialog.</TestStep>
+
+### Negative / edge cases
+
+<TestStep id="pat-docs-neg-1">Upload a file over the size limit, or an unsupported file type. **Expect:** rejected with a clear "file too large" / "invalid file type" message.</TestStep>
+<TestStep id="pat-docs-neg-2">Look for a dedicated "Share" or standalone "Download" button on an image/PDF document (separate from opening the viewer). **Expect:** none exists today for medical documents specifically — this is a UX gap, not a spec violation (the requirements don't require it here), so don't file it as a bug against the Patients module, just note it if it comes up.</TestStep>
+
+---
+
+## PS-T4: A doctor starts and saves a Hair Analysis session
+
+**Route:** patient page → new session → capture flow; then
+`/patients/[id]/sessions/[sessionId]` (hub),
+`/patients/[id]/sessions/[sessionId]/edit-analysis/[imageType]/[imageId]`
+(annotation editor)
+
+### How to test (happy path)
+
+<TestStep id="ses-capture-1">Start a new session for a patient. **Expect:** created in DRAFT status.</TestStep>
+<TestStep id="ses-capture-2">Capture global images across the standard positions (Anterior, Frontal, Right/Left Lateral, Posterior, Temporal, Superior, Top of Head, Vertex) and trichoscopy images against the head-diagram positions.</TestStep>
+<TestStep id="ses-capture-3">Click "Save Session". **Expect:** status moves to SAVED, image capture locks (you should not be able to add more images to this session afterward), and AI analysis kicks off in the background.</TestStep>
+
+### Negative / edge cases
+
+<TestStep id="ses-capture-neg-1">Try to create a second Hair Analysis session for a patient while one is still in DRAFT. **Expect:** rejected — an active session of that type already exists.</TestStep>
+<TestStep id="ses-capture-neg-2">Try to save a session with an Anterior global image but NO trichoscopy images at all. **Spec vs. actual — this is the highest-value test on this page:** the requirements doc describes a minimum of 6 mandatory trichoscopy positions before save is allowed, and names `FRONTAL` (not `ANTERIOR`) as the one truly required global image. **Actual current code behavior:** only checks for at least one `ANTERIOR` global image; there is no minimum trichoscopy count or mandatory-position check at all. Test both directions explicitly: (a) save with an Anterior image and zero trichoscopy images — record whether this currently SUCCEEDS (matches actual code) or fails (matches the doc); (b) save with a Frontal image but no Anterior image — record whether this is rejected (matches actual code, which specifically wants Anterior) or accepted. Whichever way these go, this is a real discrepancy to raise with the team, not something to silently "fix" your test expectations around.</TestStep>
+<TestStep id="ses-capture-neg-3">Try to add an 11th trichoscopy image to one session. **Expect:** rejected — there is a maximum of 10.</TestStep>
+<TestStep id="ses-capture-neg-4">Try to add an image to a session that's already SAVED or COMPLETED. **Expect:** rejected — image capture is locked after save.</TestStep>
+<TestStep id="ses-capture-neg-5">Try to create a session for an org with no active subscription or an exhausted quota. **Expect:** blocked before any session is created, ideally with a redirect toward the plan/subscription page rather than a raw error.</TestStep>
+
+---
+
+## PS-T5: AI analysis runs, and staff can regenerate it if needed
+
+### How to test (happy path)
+
+<TestStep id="ses-ai-1">After saving a session, watch the session's AI status move from PENDING/PROCESSING to COMPLETED as images finish analyzing.</TestStep>
+<TestStep id="ses-ai-2">Use a "regenerate" action on a specific global or trichoscopy image. **Expect:** re-triggers analysis for just that image without affecting the others.</TestStep>
+
+### Negative / edge cases
+
+<TestStep id="ses-ai-neg-1">If you have any way to simulate an AI failure for a specific image (ask engineering if there's a dev/staging toggle), confirm the image-level status shows FAILED clearly and that a retry/regenerate action is available for it specifically.</TestStep>
+<TestStep id="ses-ai-neg-2">Confirm the session as a whole does NOT show as fully COMPLETED while any individual image is still FAILED or PROCESSING. This is unverified end-to-end as of this writing — if you find the session-level status doesn't actually reflect per-image state correctly, that's worth a specific bug report with exact reproduction steps rather than a vague "AI status seems off" note.</TestStep>
+
+---
+
+## PS-T6: A doctor overrides AI-detected root points and hair strands
+
+**Route:** `/patients/[id]/sessions/[sessionId]/edit-analysis/[imageType]/[imageId]`
+
+### How to test (happy path)
+
+<TestStep id="ses-annotate-1">Enable "add root point" mode, click on the image. **Expect:** point placed immediately (no save button needed — persists as you go).</TestStep>
+<TestStep id="ses-annotate-2">Delete an existing root point (AI-detected or human-added) in delete mode. **Expect:** removed from view immediately.</TestStep>
+<TestStep id="ses-annotate-3">Draw a new hair strand: click to place the root, click again to set direction, click a third time to commit (thickness follows cursor distance). **Expect:** strand appears immediately.</TestStep>
+<TestStep id="ses-annotate-4">Select an existing strand and adjust it via the fine-tune sliders (anchor/length/angle/thickness). **Expect:** the strand updates live and persists on save.</TestStep>
+<TestStep id="ses-annotate-5">Adjust brightness/contrast sliders and click Save. **Expect:** navigates back to the analysis view with the new adjustment applied.</TestStep>
+
+### Negative / edge cases
+
+<TestStep id="ses-annotate-neg-1">Try to MOVE an existing root point (as opposed to deleting and re-adding one in a new spot). **Expect:** there is no move capability for root points today — only add and delete. This is different from hair strands, which DO support moving/resizing via the fine-tune sliders. If this asymmetry seems wrong for your workflow, it's worth raising with design, but it's confirmed current behavior, not a bug in the sense of "broken."</TestStep>
+<TestStep id="ses-annotate-neg-2">Look for an undo/redo control on this screen. **Expect:** none exists.</TestStep>
+
+---
+
+## PS-T7: A doctor sets or overrides the session's hairloss stage/scale
+
+**As a** doctor, **I want to** set the definitive hairloss stage for a
+session (overriding AI if needed), **so that** the report and the org's
+downstream views agree on one answer — even if multiple photos gave
+different AI readings.
+
+This is a regression check for a real bug: manually setting the stage used
+to silently revert back to an AI-derived value on the next photo/re-analysis.
+
+### How to test (happy path)
+
+<TestStep id="ses-stage-1">On the session detail page, review the AI-derived hairloss stage (computed as the highest stage among all COMPLETED global-image analyses for this session). Manually override it to a different stage via the stage selector. Save.</TestStep>
+<TestStep id="ses-stage-2">**Expect:** the override is recorded, and the report is marked outdated (needs regeneration to reflect the new stage).</TestStep>
+<TestStep id="ses-stage-3">Now trigger something that would normally recompute the AI-derived stage — re-run analysis on an image, delete a global image, or regenerate coverage. **Expect: your manual override MUST survive** — it should NOT revert to an AI-computed value. This is the single most important check on this page; if the manual value reverts, that's the exact bug this feature was built to fix, resurfacing.</TestStep>
+<TestStep id="ses-stage-4">Add the doctor's clinical note (inline textarea on the same page) and save. **Expect:** saved, and (like the stage override) marks the report outdated.</TestStep>
+
+### Negative / edge cases
+
+<TestStep id="ses-stage-neg-1">Try to save an empty hairloss stage. **Expect:** rejected — a stage value is required.</TestStep>
+
+---
+
+## PS-T8: Comparing two sessions side by side
+
+**Route:** `/patients/[id]/compare-analysis?left=<id>&right=<id>`
+
+### How to test (happy path)
+
+<TestStep id="ses-compare-1">Open compare view with no query params from a patient with 2+ non-draft sessions. **Expect:** defaults to the two most recent sessions, newer on the left.</TestStep>
+<TestStep id="ses-compare-2">Pick a global image on each side and add the comparison to the report. **Expect:** succeeds when both images are the same type (both global, or both trichoscopy).</TestStep>
+
+### Negative / edge cases
+
+<TestStep id="ses-compare-neg-1">Try to compare a global image against a trichoscopy image. **Expect:** rejected — both sides must be the same image type.</TestStep>
+<TestStep id="ses-compare-neg-2">**Spec vs. actual:** the requirements doc says sessions of different session TYPES should never be comparable (e.g. a future Skin Treatment session vs a Hair Analysis session). As of this writing there is only one session type live, so this can't be directly tested yet — but confirm there is currently no session-type check at all (only the image-type check above exists), so this is a real gap waiting to become exploitable the moment a second session type ships. Flag it now so it isn't forgotten.</TestStep>
+
+---
+
+## PS-T9: Generating and sharing the Clinical Trichoscopy Report
+
+**Route:** `/patients/[id]/sessions/[sessionId]/view-report` and
+`/view-documents`
+
+### How to test (happy path)
+
+<TestStep id="ses-report-1">Open the report view for a COMPLETED session. **Expect:** the report auto-generated when the session completed; you should be able to download or share it without any doctor sign-off being required — the Clinical Report is explicitly not a signed document.</TestStep>
+<TestStep id="ses-report-2">Use the page selector to exclude a specific page (e.g. one comparison), then download. **Expect:** the excluded page is genuinely absent from the downloaded PDF.</TestStep>
+<TestStep id="ses-report-3">Edit the clinical note, a hairloss stage override, a questionnaire answer, or add/remove a comparison. **Expect:** each of these individually marks the report "outdated" — check the outdated indicator appears after each one, not just after the first edit of a session.</TestStep>
+
+### Negative / edge cases
+
+<TestStep id="ses-report-neg-1">Try to download/share a report with zero pages selected. **Expect:** the download/share actions should be disabled in this state.</TestStep>
+
+---
+
+## PS-T10: Editing a session after it's already COMPLETED
+
+**As a** doctor, **I want to** still update the clinical note or override
+an AI result even after marking a session complete, **so that** later
+corrections are possible without starting over.
+
+### How to test
+
+<TestStep id="ses-postcomplete-1">On a COMPLETED session, edit the clinical note, a recommendation, or a hairloss stage override. **Expect (by design):** these remain editable — completion does not lock them. Only adding NEW images is blocked post-save/complete.</TestStep>
+<TestStep id="ses-postcomplete-neg-1">Have two staff members open the SAME session in two browser sessions and both edit the clinical note, saving one after the other. **Expect (by design, not a bug):** "last save wins" — no conflict warning, no merge. The point of this test is to confirm the UI doesn't show visibly stale/broken state afterward for the person whose edit got overwritten (e.g. after they refresh, they should see the OTHER person's final text, not a frozen mix), not to expect a conflict-resolution feature that doesn't exist.</TestStep>
+
+</TestChecklistProvider>

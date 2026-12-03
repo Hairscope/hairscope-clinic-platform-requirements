@@ -1,0 +1,98 @@
+import { TestChecklistProvider, TestStep, TestProgress } from '../../../components/TestChecklist'
+
+# Appointments (including notification emails)
+
+<TestChecklistProvider storageKey="appointments">
+<TestProgress total={12} />
+
+> ⚠️ **Status: not implemented in `dev` at all.** As of this writing there
+> is no Appointments module in the backend on `dev` whatsoever — no schema,
+> service, resolver, or GraphQL type. The Appointments pages in
+> hairscope-clinic-web on `dev` render entirely hardcoded mock data with no
+> working buttons. A real (but not yet merged) implementation exists on
+> `feature/appointments-backend`/`feature/leads-backend` and
+> `feature/appointments-frontend`/`feature/leads-frontend`. **Appointment
+> notification emails do not exist at all, on any branch** — see the
+> dedicated section at the bottom before testing anything here.
+>
+> Cross-reference [Requirements → Appointments](/internal/requirements/modules/06-appointments)
+> and [Requirements → Communication](/internal/requirements/modules/09-communication).
+> Both describe a considerably more built-out system (reminders, multi-channel
+> notification fallback, quiet hours, per-clinic communication policy) than
+> exists in code today — treat those docs as target design, not current
+> state, for this whole page.
+>
+> Reference numbers below (`APPT-T1`, `APPT-T2`) are local to this testing
+> document — not the Requirements docs' own numbering.
+
+---
+
+## APPT-T1: A staff member books an appointment for a patient or lead
+
+**As a** staff member, **I want to** find an open slot and book it against
+a service, staff member, and patient/lead, **so that** the visit is
+scheduled.
+
+**Preconditions:** on the feature branch (not `dev`), local checkout only.
+
+### How to test (happy path)
+
+<TestStep id="appt-book-1">Open the appointments calendar (`/appointments`), switch between Day/Week/Month/List views. **Expect:** navigation between date ranges works in every view.</TestStep>
+<TestStep id="appt-book-2">Click "Book Appointment". Choose a service and staff member; the available-slots picker should compute options on the fly from clinic hours ∩ staff availability ∩ minus existing bookings — not from a pre-stored slot list.</TestStep>
+<TestStep id="appt-book-3">Choose "Patient" as the client type, select an existing patient, pick a slot, confirm. **Expect:** appointment appears on the calendar in SCHEDULED status.</TestStep>
+<TestStep id="appt-book-4">Open the appointment (drawer/detail), confirm it (SCHEDULED → CONFIRMED). **Expect per design:** if the appointment has a `patientId`, confirming it should auto-create a DRAFT Session for that patient — verify this actually happens.</TestStep>
+<TestStep id="appt-book-5">Reschedule a confirmed appointment to a different slot. **Expect:** the old slot frees up, the new one is booked, and (per design) an audit trail of the reschedule is kept — check whether this is a single "rescheduled from" pointer or a fuller history array, since the two branches under audit disagree with each other and with the design doc on this shape.</TestStep>
+<TestStep id="appt-book-6">Cancel an appointment. **Expect:** slot frees up immediately for rebooking.</TestStep>
+
+### Negative / edge cases
+
+<TestStep id="appt-book-neg-1">Have two people attempt to book the exact same slot at close to the same time (open two browser sessions, both pick the same slot, submit within a second or two of each other). **Expect per design:** exactly one should succeed, the other should get a clear "slot no longer available" error. **Actual current behavior — this is a known, already-flagged gap:** the backend's overlap check and the actual booking write are two separate, unguarded steps with no transaction and no unique index — it's plausible for BOTH to succeed, producing a real double-booking. Test this specifically and record what you actually observe; do not assume the design-doc behavior is what's implemented.</TestStep>
+<TestStep id="appt-book-neg-2">Try to book without selecting a patient OR a lead (fully anonymous). **Expect per design:** should be rejected — every appointment must reference a `leadId` or `patientId`. Confirm this is actually enforced.</TestStep>
+<TestStep id="appt-book-neg-3">Try to book a slot that's inside a clinic closure (one-off or recurring) or outside working hours. **Expect:** should not appear as an available slot at all, so this should be nearly impossible to trigger through the UI — if you can force it via a stale slot token or direct API call, confirm the backend still rejects it rather than trusting the slot token blindly.</TestStep>
+
+### Known Issues
+
+- **No real double-booking protection** — see the negative case above.
+  This is a blocker, not a nice-to-have, before this ships.
+- **Per-date working-hours overrides were silently dropped** in a recent
+  refactor on the backend branch (e.g. "open 10am-2pm only, just today")
+  — only the weekly recurring template and full-day closures are
+  supported now. Confirm with the team whether this narrower scope is
+  intentional before assuming full override support should exist.
+- Field-naming and status-enum drift between what the frontend branch
+  sends/expects and what the backend branch actually implements (e.g.
+  `staffId` vs `doctorId`, an extra `IN_PROGRESS` status the shared design
+  doc doesn't mention, and differing pagination envelope shapes between
+  the Leads and Appointments modules on the SAME frontend branch). Before
+  doing a full pass here, do a quick smoke test that the frontend and
+  backend branches actually talk to each other successfully at all — this
+  has not yet been confirmed.
+
+---
+
+## APPT-T2: A patient/lead receives a notification about their appointment
+
+**As a** patient, **I want to** get a confirmation and a reminder before my
+appointment, **so that** I don't forget or show up to the wrong thing.
+
+<TestStep id="appt-notify-1">Book an appointment and check whether any confirmation email is actually sent. **Expect: it is NOT.** There is no appointment-related email template, trigger, or wiring anywhere in the backend today.</TestStep>
+<TestStep id="appt-notify-2">Wait for the appointment's reminder window to check for a reminder email/notification. **Expect: none will arrive.** The reminder worker service (`packages/worker-reminder`) is an empty skeleton — it boots, listens on a port, and does nothing else. No cron, no queue processing, no template rendering exists.</TestStep>
+<TestStep id="appt-notify-3">Cancel or reschedule an appointment and check for a cancellation/reschedule notification. **Expect: none.** Same reason as above.</TestStep>
+
+**Do not spend more testing time on this section beyond the three checks
+above** — there is nothing further to exercise until real implementation
+lands. The only working email sends in the entire platform today are the
+IAM ones (registration welcome, staff invite, password reset), which are
+covered on the [IAM page](/internal/testing/iam) instead, not here.
+
+### Known Issues
+
+- Appointment notification emails, the reminder worker, and any
+  per-clinic communication policy configuration are **entirely
+  unimplemented**. The requirements doc describing channels, fallback
+  chains, quiet hours, and delivery records is aspirational target design
+  only — none of it exists in code. Re-write this whole section once
+  real work starts, rather than trying to patch these three checks
+  incrementally.
+
+</TestChecklistProvider>
