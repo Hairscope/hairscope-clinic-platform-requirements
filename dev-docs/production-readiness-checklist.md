@@ -1,10 +1,13 @@
 # Hairscope Clinic Platform — Production Readiness Checklist
 
-> Status: Draft · First written September 2026 · **Updated 3 December 2026**
-> (code as of the merge of the leads and appointments PRs into `dev`, 2 Dec 2026,
-> plus the GDPR / HIPAA work on the unmerged branch `feature/gdpr-hipaa-compliance`
-> in `hairscope-backend` and `hairscope-clinic-web`. Items marked **(branch)**
-> exist only there until it is merged and deployed).
+> Status: Draft · First written September 2026 · **Updated 3 December 2026 (second pass)**
+> (code as of local and remote `dev` after the leads, appointments and
+> GDPR / HIPAA merges of 2 Dec 2026, plus the branch `feature/dashboard-stats`
+> in `hairscope-backend` and `hairscope-clinic-web`, pushed and **not merged**:
+> dashboard, new-clinic defaults, two-step verification and the IS_DEV
+> removals. Public documentation sits on `doc/public` in this repo, pushed and
+> not merged to `doc-deploy`. Items marked **(branch)** exist only on those
+> branches until they are merged and deployed).
 > Source: `project_overview.md`, `.kiro/specs/hairscope-clinic-platform/requirements/modules/`,
 > and a direct code audit of `hairscope-backend`, `hairscope-clinic-web`,
 > `hairscope-admin` and `hairscope-selfie` (which holds both web components).
@@ -28,6 +31,13 @@ What changed since the September version, in one line each:
   non-code items (agreements, policies) before it counts as launched.
 - Notification, Reminder and Communication Policy (10–12) are still **not on `dev`**. A first implementation sits on the unmerged branch `feature/notifications-and-reminders`.
 - New: staff calendar sync with Google and Outlook (16), and a deployment and environment section (17).
+- **Second pass, 3 Dec 2026:**
+  - The compliance work (3) is merged into `dev` in both repos. Not yet deployed.
+  - **Two-step verification is built (19)**: email code, Google Authenticator and Microsoft Authenticator, recovery codes, admin reset, and an organization setting to require it (off by default). On a branch.
+  - The dashboard (18) is more complete: organization admins can pick a clinic and the time-saved figures exist. On a branch.
+  - New clinics now start with Monday to Friday 09:00 to 20:00 and a Consultation service (2). On a branch.
+  - **Legal Compliance documents and a public Trust Center are written (20)**: GDPR, HIPAA, company policies, vendor management, with the gaps they expose listed there.
+  - Public documentation is written and the menu rearranged (21): Features, Developer, FAQ and a Pricing & Entitlements page. On `doc/public`.
 
 ---
 
@@ -55,6 +65,11 @@ and frontend both complete and wired end-to-end.
 - [x] ✅ Report template configuration
 - [x] ✅ Org setting: what staff calendar events show about the client
       (`calendarEventDetail`: `GENERIC` or `INCLUDE_CLIENT_NAME`), see section 16
+- [x] ✅ **New clinics get defaults (branch):** Monday to Friday 09:00 to 20:00
+      working hours and one Consultation service priced 100 in the clinic's
+      currency, created by a save hook so self-registration and "add clinic"
+      both get it. Editable or removable in the catalog.
+- [x] ✅ **Org setting `requireMfa`** (off by default): see section 19
 - [ ] ⚠️ Record Visibility Mode (`CLINIC_ONLY` / `ORGANIZATION_WIDE`) — there is
       a visibility interceptor, but enforcement across every module was not
       independently confirmed; verify before launch if any clinic uses the
@@ -72,10 +87,10 @@ requirement (GI invariants) for any clinic that deactivates staff who own record
 
 ---
 
-## 3. Audit & Compliance — ⚠️ Built on a branch, not merged
+## 3. Audit & Compliance — ✅ Merged into `dev`, not deployed
 
-Built on `feature/gdpr-hipaa-compliance` (backend and clinic web, all
-committed, **not pushed or merged**). Controls, rollout steps and open items
+Built on `feature/gdpr-hipaa-compliance` (backend and clinic web), pushed and
+**merged into `dev` on 2 Dec 2026**; not yet on staging or production. Controls, rollout steps and open items
 are written up in `hairscope-backend/COMPLIANCE.md`.
 
 **Built (branch):**
@@ -120,7 +135,8 @@ are written up in `hairscope-backend/COMPLIANCE.md`.
 
 **Still to do before this counts as launched:**
 
-- [ ] ❌ **Merge and deploy the branch** to dev, then staging, then production.
+- [x] ✅ Merged into `dev` (backend and clinic web), pushed.
+- [ ] ❌ **Deploy** to the dev server, then staging, then production.
 - [ ] ❌ **Run the encryption migration** on each database (back up first, dry
       run, then apply; steps in `COMPLIANCE.md`). Keys are generated and set
       as GitHub secrets for development, staging and production; **keep a
@@ -128,24 +144,29 @@ are written up in `hairscope-backend/COMPLIANCE.md`.
       Dev and staging share one database and therefore one key.
 - [ ] ⚠️ Erasure was tested on a throwaway patient; deleting real stored files,
       and an organization admin erasing in another clinic, were not exercised.
-- [ ] ⚠️ **Automatic logoff is off by default.** HIPAA lists it as addressable;
-      record your decision in the risk analysis (or turn it on with
+- [x] ✅ **Automatic logoff is off by default, by decision.** HIPAA lists it as
+      addressable. The published policies say it is off by default and rely on
+      device screen lock (it can still be turned on with
       `SESSION_IDLE_TIMEOUT_MINUTES` and `NEXT_PUBLIC_IDLE_TIMEOUT_MINUTES`).
-- [ ] ❌ **No multi-factor sign-in.** Not required by HIPAA today (the proposed
-      2025 rule would require it; not final as of late 2026, target mid-2027).
+      Record the decision in the first risk analysis.
+- [x] ✅ **Multi-factor sign-in is built (branch, see section 19).** Optional
+      per user, and an organization can require it. HIPAA does not require it
+      today (the proposed 2025 rule would; not final as of late 2026).
 - [ ] ⚠️ Clinics in one organization share patient records by design. If a
       clinic must be hidden from its siblings, that needs a separate rule
       (see module 2, record visibility).
 - [ ] ⚠️ No key rotation tooling; backend lint is not set up (the repo's lint
       script has no dependencies installed).
 - [ ] ❌ **Outside the code:** signed business associate agreements (MongoDB
-      Atlas, Google Cloud, email provider, any AI vendor that receives patient
-      images), a privacy notice for the consent text, a breach response
-      procedure, retention and access-review policies, staff training, and
-      encrypted, retention-covered backups.
+      Atlas, Google Cloud, Gemini through Vertex AI; data processing
+      agreements with SMTP2Go, Razorpay and Firebase). The policy documents
+      themselves are now drafted (section 20): privacy notice, breach
+      procedure, retention and access-review policies, training policy.
+      Still open: the agreements, training actually delivered, and
+      encrypted, retention-covered backups with a tested restore.
 
-**Status: Built, not yet launched.** The code blocker is closed on the
-branch; what remains is deployment, the migration, and the non-code items.
+**Status: Built and merged to `dev`, not yet launched.** The code blocker is
+closed; what remains is deployment, the migration, and the non-code items.
 The platform is explicitly GDPR + HIPAA scoped (`project_overview.md`, System
 Principle #2), and the non-code items are as much a launch gate as the code.
 
@@ -473,7 +494,7 @@ and Outlook needs its app.**
 
 ---
 
-## 18. Dashboard — ⚠️ Built on a branch, not merged
+## 18. Dashboard — ⚠️ Built on a pushed branch, not merged
 
 Built on `feature/dashboard-stats` (backend `dashboardStats` query, clinic web
 dashboard page). Numbers are computed from the records on each load, with no
@@ -492,13 +513,153 @@ clinic currency.
       no-show appointment.
 - [x] ✅ **Revenue:** payments received minus refunds issued; product and
       service sales from lines of invoices fully paid in the month.
-- [ ] ⚠️ **Time Saved:** only "Longest session" is real (completed minus
-      created). The saved-time estimate is still to be defined, so it shows 0.
+- [x] ✅ **Time Saved:** built with fixed per-session values (an estimate, not
+      a measurement), plus "Longest session" (completed minus created).
 - [ ] ⏸ **API Usage:** shows 0, usage is not metered yet.
-- [ ] ⚠️ Organization-admin view across all clinics is not built (the
-      dashboard is per clinic).
+- [x] ✅ **Organization admins** can choose a clinic from a dropdown ("Hairscope
+      clinics" wording in all eight languages); everyone else sees their own
+      clinic.
+- [x] ✅ Pushed on `feature/dashboard-stats` (backend and clinic web), not yet
+      merged. Leads and Appointments are no longer behind the developer flag
+      in the sidebar (same branch).
 - [ ] ⚠️ "Longest session" is created-to-completed, so a draft left open for
       days inflates it.
+
+---
+
+---
+
+## 19. Two-Step Verification (MFA) — ⚠️ Built on a branch, not merged
+
+Built on `feature/dashboard-stats` (backend `auth` and `iam`, clinic web).
+
+- [x] ✅ Three methods: **email code**, **Google Authenticator**, **Microsoft
+      Authenticator** (the two apps use the same standard time-based codes).
+- [x] ✅ Ten one-time **recovery codes** at setup; regenerate or turn off with
+      a current code. Codes cannot be reused, five wrong codes end the sign-in
+      attempt, resends are rate limited, authenticator secrets are stored
+      encrypted, and enrolments, failures, recovery-code use and resets are in
+      the audit log.
+- [x] ✅ Screens: sign-in code step, Profile card, Staff table "Reset" for
+      administrators (same organization only), all in eight languages.
+- [x] ✅ **Organization can require it** for every clinic and staff member
+      (Settings, Organization, off by default). Users without it set it up at
+      their next sign-in before a session exists; signed-in users without it
+      are signed out at their next refresh (about 15 minutes); required users
+      cannot turn it off.
+- [x] ✅ Tested: the auth and iam backend suites (38 suites, 474 tests) pass, and
+      two scripted end-to-end runs (31 and 19 checks) passed against a
+      throwaway API and database.
+- [ ] ⚠️ **Not clicked through in a browser yet.** Do one manual pass of the
+      screens, including the QR code on a real phone.
+- [ ] ⚠️ **Email codes need `EMAIL_API_KEY` on the server.** Without it the
+      code is generated and never sent. Test a real email on dev.
+- [ ] ⚠️ Authenticator secrets are encrypted only when `FIELD_ENCRYPTION_KEY`
+      is set (production refuses to run without it). A new `staffmfas`
+      collection is created on first use; no migration is needed. Dev and
+      staging share a database, so deploy them together.
+- [ ] ⚠️ No "remember this device" and no push approval. Every sign-in asks for
+      a code once it is on.
+- [ ] ⚠️ Hairscope's own workforce accounts (cloud console, source control,
+      email) need MFA from their providers. That is separate from this
+      feature and was not verified.
+- [ ] ⚠️ The published HIPAA, GDPR and Trust pages already describe this as
+      available; do not deploy those pages before this branch is deployed.
+
+**Status: Built, needs a browser pass, a real email test and deployment.**
+
+---
+
+## 20. Legal Compliance Documents & Trust Center — ⚠️ Written, needs review
+
+Published as public pages in the docs site (`doc/public`): GDPR (18),
+HIPAA (39), Company Policies (privacy, terms, usage, refund), Vendor
+Management (11, including subprocessors, the BAA and DPA register and a
+customer BAA), Contracts (EU representative), and a public **Trust Center**
+at `/trust` that links all of them. Every document is version 1.4,
+December 2026. They describe the system as it is, with a "Current status and
+planned work" section instead of claiming controls that do not exist.
+
+- [x] ✅ Old `Legal_Compliance` folder reviewed and rewritten; wrong claims
+      removed (covered entity, 1 to 10 employees, mental-health data,
+      "BAAs not executed", MFA required).
+- [x] ✅ Decisions recorded: Privacy Officer named, refunds for annual plans
+      only (7 days from purchase or renewal), no fixed trial length, idle
+      logoff off by default, dual jurisdiction (each party in its own courts),
+      a Google Calendar clause, and a model-improvement clause with opt-out.
+- [ ] ❌ **BAAs are not signed**: Google Cloud, MongoDB Atlas, Gemini through
+      Vertex AI. The register shows "Pending". DPAs also needed with SMTP2Go,
+      Razorpay and Firebase.
+- [ ] ❌ **Gemini Developer API (API key) is not covered by Google's BAA.**
+      Female global image analysis sends patient images to it. It must not be
+      used for a US covered entity's data until moved to Gemini on Vertex AI.
+      There is no per-organization switch to turn it off yet.
+- [ ] ⚠️ **Model improvement opt-out has no switch.** The documents say a
+      clinic may opt out by written notice. A per-organization setting would
+      make it real. Under GDPR this makes Hairscope a controller for that one
+      purpose; legal review needed, and for US clinics only as the BAA allows.
+- [ ] ⚠️ **Needs legal review** before wide use: the dual-jurisdiction clause,
+      the legal-basis tables, drafting choices (30-day cure period, audit
+      terms, SCC modules and UK addendum, incident timings), and the
+      liability cap, governing law and fees that defer to the order form.
+- [ ] ⚠️ **Facts to confirm:** hosting regions and each vendor's processing
+      location, backup frequency, retention, RPO and RTO (the policy states
+      targets, not measured values), the EU representative's email domain
+      (`hairscope.com` versus `hairscope.ai`) and phone prefix, and the
+      Privacy Officer entry.
+- [ ] ⚠️ **Controls the documents list as planned, not built:** key rotation,
+      restore testing and a backup purge, automated alerting, incident
+      exercises, an accounting-of-disclosures report, a restriction-of-
+      processing control, a rights-request tracker, bulk deletion at contract
+      end, the staff-deactivation unresolved-records check, personal-
+      representative records, privacy notice acknowledgment and versioning,
+      vulnerability scanning in CI, a secure channel for breach details, and a
+      dated risk register.
+- [ ] ⚠️ The existing website pages at `hairscope.ai/privacy-policy`,
+      `/refund-policy` and `/terms-conditions` (26 Nov 2024) disagree with the
+      new documents (7-day refund for monthly plans, a two-year non-compete,
+      Mumbai courts, data used to improve the product). Remove them and link
+      the new pages, as planned.
+- [ ] ⚠️ The Google OAuth consent screen (module 16) needs a privacy policy
+      URL. The new policy includes the Limited Use wording Google asks for.
+- [ ] ⚠️ The German DPA PDF and the signed EU representative PDF are not
+      published, by decision.
+
+**Status: Written, not signed off.** Treat as a draft for legal review, not
+as a contractual position.
+
+---
+
+## 21. Public Documentation — ⚠️ On `doc/public`, not deployed
+
+- [x] ✅ Features (5), Developer (3) and FAQ (35 questions) written from the
+      code and guides; the menu is Overview, Features, Guides, Pricing &
+      Entitlements, Legal Compliance, Developer, FAQ.
+- [x] ✅ **Pricing & Entitlements** page: Sprout USD 199, Bloom USD 299,
+      Flourish USD 399 per month, taken from the live plans page; how AI
+      analysis usage is counted; limits; trials as a possibility; Selfie
+      Analysis with a setup fee of USD 10,000 (an estimate that can be higher
+      or lower).
+- [x] ✅ Two-step verification guides for staff and administrators; guides for
+      erasure and export rewritten for the new behavior.
+- [ ] ⚠️ **Selfie Analysis monthly, yearly, top-up and domain prices come from
+      the admin seed file**, not the live page. Check them against the
+      production plans table.
+- [ ] ⚠️ **Several older guides describe features the backend does not have**
+      (found while writing the Features pages): appointment reminders and the
+      four-rule smart scheduling, inbound lead webhook ingestion and the
+      AUTO_ASSIGN / MANUAL_ASSIGN names (the code has MANUAL and ROUND_ROBIN),
+      invoice discounts, miscellaneous charges and a finalize step, and
+      report sharing by email or WhatsApp. Fix the guides or build the
+      features.
+- [ ] ⚠️ Not deployed: `doc/public` has not been merged to `doc-deploy`. A
+      minor version bump (new section and pages) is suggested at that point.
+      The edited integration guide on `docs/manual-testing-checklist` is a
+      public file on the wrong branch; cherry-pick it to `doc/public`.
+- [ ] ⚠️ The AI question-answering helper planned for the Trust page is not
+      built.
+
+**Status: Written, awaiting review and deployment.**
 
 ---
 
@@ -508,7 +669,7 @@ clinic currency.
 |---|--------|---------|----------|-----------|
 | 1 | IAM | ✅ | ✅ | No |
 | 2 | Organization | ✅ / ❌ record reassignment | ✅ | Maybe, if clinics deactivate staff who own records |
-| 3 | Audit & Compliance | ⚠️ built on branch (audit, erasure, consent, encryption) | ⚠️ built on branch | **Yes: merge, migrate, and the non-code items** |
+| 3 | Audit & Compliance | ✅ merged to `dev` (audit, erasure, consent, encryption) | ✅ merged to `dev` | **Yes: deploy, migrate, and the non-code items** |
 | 4 | Patients | ✅ | ✅ | No (erasure depth is module 3) |
 | 5 | Sessions | ✅ | ✅ | No; decide the completion rule |
 | 6 | Catalog | ✅ (signature built) | ✅ | No |
@@ -523,13 +684,17 @@ clinic currency.
 | 15 | Subscription/Admin | ✅ (⚠️ referral activation) | ✅ | No |
 | 16 | Calendar sync | ✅ | ✅ | Google verification and Outlook app before real clinics |
 | 17 | Deployment & environments | — | — | Process gaps, not code |
+| 18 | Dashboard | ⚠️ pushed branch | ⚠️ pushed branch | No; merge it |
+| 19 | Two-step verification | ⚠️ pushed branch | ⚠️ pushed branch | No; browser pass, real email test, deploy |
+| 20 | Legal documents & Trust Center | — | ⚠️ `doc/public` | **Yes for US clinics: signed BAAs and the Gemini API question** |
+| 21 | Public documentation | — | ⚠️ `doc/public` | No; deploy, check the Selfie prices, fix old guides |
 
 ### One unconditional blocker (regardless of launch scope)
-1. **Module 3, Audit & Compliance.** The code now exists on
-   `feature/gdpr-hipaa-compliance`. It is a blocker until it is merged,
-   deployed with its key, and the data migrated, and until the non-code items
-   (business associate agreements, privacy notice, breach procedure,
-   retention and training policies) are in place.
+1. **Module 3, Audit & Compliance.** The code is merged into `dev`. It is a
+   blocker until it is deployed with its key and the data migrated, and
+   until the non-code items are in place: signed business associate
+   agreements (module 20 lists them), training delivered, and tested backups.
+   The policy documents now exist as drafts (module 20) and need review.
 
 ### Scope-dependent blockers
 - **Reminders and alerts** (modules 10, 11, 12): one implementation exists on
@@ -549,6 +714,16 @@ launch" items inside modules 2, 8 and 17 need to close.
 ---
 
 ## Notes on sourcing
+
+- **Second pass (3 Dec 2026):** modules 18 to 21 and the changes to 2 and 3
+  come from this session's work. Two-step verification was exercised by
+  scripted end-to-end runs against a throwaway API and database (not the
+  shared dev database) and by the 474-test auth and iam suites; screens were
+  not opened in a browser. The legal and public documents were checked for
+  broken links and built with `next build`; they were not reviewed by a
+  lawyer. Pricing is from the live plans page on 3 Dec 2026.
+- Local developer helper scripts live in `scripts/dev` in the backend and are
+  git-ignored; nothing on the servers needs them.
 
 - This pass (December 2026) read the current code on local `dev`, which
   contains the merged leads and appointments PRs and the `main` hotfixes, and
